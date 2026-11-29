@@ -76,6 +76,7 @@ dependencies {
     // Core Android & Lifecycle
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
+    implementation("androidx.lifecycle:lifecycle-process:2.8.6")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
     implementation("androidx.activity:activity-compose:1.9.3")
 
@@ -90,8 +91,13 @@ dependencies {
     // LiveKit Android SDK (Official WebRTC Client)
     implementation("io.livekit:livekit-android:2.12.0")
 
-    // Async Image Loading (Chat media & Avatars)
+    // Async Image Loading (Chat media, GIFs & Avatars)
     implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("io.coil-kt:coil-gif:2.7.0")
+
+    // Video Player (Chat video attachments)
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-ui:1.4.1")
 
     // Network & JSON
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

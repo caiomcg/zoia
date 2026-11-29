@@ -1,21 +1,53 @@
 package im.zoia.auth
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import java.io.File
 
 class CredentialStore(context: Context) {
-    private val masterKey = MasterKey.Builder(context)
-        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-        .build()
+    private val prefs: SharedPreferences = openPrefs(context.applicationContext)
 
-    private val prefs = EncryptedSharedPreferences.create(
-        context,
-        PREFS_NAME,
-        masterKey,
-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-    )
+    private fun openPrefs(appContext: Context): SharedPreferences {
+        try {
+            return createEncryptedPrefs(appContext)
+        } catch (e: Exception) {
+            Log.w("CredentialStore", "EncryptedSharedPreferences failed, resetting corrupted prefs", e)
+            deletePrefsFile(appContext, PREFS_NAME)
+        }
+        return try {
+            createEncryptedPrefs(appContext)
+        } catch (e: Exception) {
+            Log.w("CredentialStore", "Keystore unusable on device, falling back to private prefs", e)
+            appContext.getSharedPreferences(FALLBACK_PREFS_NAME, Context.MODE_PRIVATE)
+        }
+    }
+
+    private fun createEncryptedPrefs(appContext: Context): SharedPreferences {
+        val masterKey = MasterKey.Builder(appContext)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+
+        return EncryptedSharedPreferences.create(
+            appContext,
+            PREFS_NAME,
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    }
+
+    private fun deletePrefsFile(appContext: Context, name: String) {
+        try {
+            appContext.deleteSharedPreferences(name)
+        } catch (_: Exception) {
+            try {
+                File(appContext.filesDir.parentFile, "shared_prefs/$name.xml").delete()
+            } catch (_: Exception) {}
+        }
+    }
 
     /**
      * What a sign-in leaves behind: the server and this machine's credential,
@@ -62,6 +94,7 @@ class CredentialStore(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "zoia_secure_credentials"
+        private const val FALLBACK_PREFS_NAME = "zoia_credentials_fallback"
         private const val KEY_SERVER_URL = "server_url"
         private const val KEY_DEVICE_CREDENTIAL = "device_credential"
         private const val KEY_DEVICE_NAME = "device_name"
