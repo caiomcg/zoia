@@ -61,6 +61,7 @@ fun UserAvatar(
     size: Dp = 32.dp,
     role: String? = null,
     isSpeaking: Boolean = false,
+    presence: String? = null,
     onClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -125,6 +126,33 @@ fun UserAvatar(
                     tint = crownTint,
                     modifier = Modifier.fillMaxSize()
                 )
+            }
+        }
+
+        if (presence != null && presence != "offline") {
+            val dotColor = when (presence) {
+                "online" -> Color(0xFF23A55A)
+                "busy" -> Color(0xFFF23F43)
+                "away" -> Color(0xFFF0B232)
+                else -> Color.Transparent
+            }
+            if (dotColor != Color.Transparent) {
+                val dotSize = (size * 0.34f).coerceIn(8.dp, 14.dp)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(dotSize)
+                        .clip(CircleShape)
+                        .background(Color(0xFF14171E))
+                        .padding(1.5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                }
             }
         }
     }

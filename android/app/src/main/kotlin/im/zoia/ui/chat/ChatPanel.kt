@@ -1,31 +1,22 @@
 package im.zoia.ui.chat
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -35,58 +26,40 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddReaction
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Gif
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import im.zoia.chat.ChatAttachment
-import im.zoia.chat.ChatAuthor
-import im.zoia.chat.ChatManager
-import im.zoia.chat.ChatMessage
-import im.zoia.chat.ChatReaction
+import im.zoia.ZoiaApp
+import im.zoia.chat.*
+import im.zoia.ui.common.UserAvatar
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 private val QUICK_REACTIONS = listOf("👍", "❤️", "😂", "😮", "😢", "🎉", "🔥", "👀")
 
@@ -101,10 +74,20 @@ fun ChatPanel(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val chats by chatManager.chats.collectAsState()
+    val directChats by chatManager.directChats.collectAsState()
+    val silencedChatIds by chatManager.silencedChatIds.collectAsState()
     val activeChatId by chatManager.activeChatId.collectAsState()
     val messages by chatManager.messages.collectAsState()
     val authors by chatManager.authors.collectAsState()
+    val readers by chatManager.readers.collectAsState()
+    val readWhenOpened by chatManager.readWhenOpened.collectAsState()
+    val people by chatManager.people.collectAsState()
+    val chatCommands by chatManager.chatCommands.collectAsState()
     val replyingTo by chatManager.replyingTo.collectAsState()
+    val editingMessage by chatManager.editingMessage.collectAsState()
+    val typingUsers by chatManager.typingUsers.collectAsState()
+    val openThreadRootId by chatManager.openThreadRootId.collectAsState()
+    val peoplePresence by remember { ZoiaApp.instance.presenceManager.peoplePresence }.collectAsState()
     val hasMore by chatManager.hasMore.collectAsState()
     val isLoading by chatManager.isLoading.collectAsState()
     val isLoadingOlder by chatManager.isLoadingOlder.collectAsState()
@@ -112,41 +95,79 @@ fun ChatPanel(
 
     var textInput by remember { mutableStateOf("") }
     var showChannelDropdown by remember { mutableStateOf(false) }
-    var selectedMediaUrl by remember { mutableStateOf<String?>(null) }
+    var showGifPicker by remember { mutableStateOf(false) }
+    var viewedMedia by remember { mutableStateOf<ViewedMedia?>(null) }
+    var mediaError by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
 
-    val currentChat = chats.find { it.id == activeChatId }
+    BackHandler(enabled = editingMessage != null || replyingTo != null) {
+        if (editingMessage != null) {
+            chatManager.setEditingMessage(null)
+            textInput = ""
+        } else {
+            chatManager.setReplyingTo(null)
+        }
+    }
+
+    val currentPublicChat = chats.find { it.id == activeChatId }
+    val currentDirectChat = directChats.find { it.id == activeChatId }
+    val activeTitle = when {
+        currentPublicChat != null -> "# ${currentPublicChat.name}"
+        currentDirectChat != null -> "@ ${currentDirectChat.peer.name}"
+        else -> "# chat"
+    }
+    val isSilenced = activeChatId != null && activeChatId in silencedChatIds
     val baseUrl = chatManager.apiClient.serverUrl ?: ""
 
-    // Native Photo / Video Picker
+    LaunchedEffect(editingMessage?.id) {
+        editingMessage?.let { msg ->
+            textInput = msg.body
+        }
+    }
+
+    // Native Photo / Video Picker (streaming upload, no full ByteArray in RAM)
     val mediaPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
+                mediaError = null
                 try {
-                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    if (bytes != null) {
-                        val mimeType = context.contentResolver.getType(uri) ?: "image/jpeg"
-                        var fileName = "attachment"
-                        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                            if (nameIdx >= 0 && cursor.moveToFirst()) {
-                                fileName = cursor.getString(nameIdx)
-                            }
+                    val mimeType = context.contentResolver.getType(uri) ?: "image/jpeg"
+                    var fileName = "attachment"
+                    var fileSize = -1L
+                    context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (cursor.moveToFirst()) {
+                            if (nameIdx >= 0) fileName = cursor.getString(nameIdx) ?: "attachment"
+                            if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) fileSize = cursor.getLong(sizeIdx)
                         }
-                        val caption = textInput.trim()
-                        textInput = ""
-                        chatManager.sendMedia(bytes, fileName, mimeType, caption)
+                    }
+                    if (fileSize > 10L * 1024L * 1024L) {
+                        mediaError = "O arquivo excede o limite de 10 MB."
+                        return@launch
+                    }
+                    val caption = textInput.trim()
+                    textInput = ""
+                    val ok = chatManager.sendMediaFromUri(
+                        contentResolver = context.contentResolver,
+                        uri = uri,
+                        fileName = fileName,
+                        mimeType = mimeType,
+                        contentLength = fileSize,
+                        caption = caption
+                    )
+                    if (!ok) {
+                        mediaError = "Não foi possível enviar o arquivo."
                     }
                 } catch (_: Exception) {
-                    // Ignore failure
+                    mediaError = "Falha ao ler o arquivo selecionado."
                 }
             }
         }
     }
 
-    // Auto-scroll to bottom on new messages
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
             val lastIndex = messages.size - 1 + (if (hasMore) 1 else 0)
@@ -154,21 +175,45 @@ fun ChatPanel(
         }
     }
 
+    val commandSuggestions = remember(textInput, chatCommands) {
+        val q = extractCommandQuery(textInput)
+        if (q != null && chatCommands.isNotEmpty()) matchChatCommands(chatCommands, q) else emptyList()
+    }
+
+    val mentionSuggestions = remember(textInput, people, currentDirectChat, myAccountId) {
+        val q = extractMentionQuery(textInput)
+        if (q != null) {
+            val pool = if (currentDirectChat != null) {
+                people.filter { it.id == currentDirectChat.peer.id || it.id == myAccountId }
+            } else {
+                people
+            }
+            matchMentionPeople(pool, q)
+        } else {
+            emptyList()
+        }
+    }
+
+    val readersByMessageId = remember(readers, myAccountId) {
+        readers.entries
+            .filter { it.key != myAccountId }
+            .groupBy({ it.value }, { it.key })
+    }
+
     Column(
-        modifier = modifier
-            .border(width = 1.dp, color = Color(0xFF222630))
+        modifier = modifier.border(width = 1.dp, color = Color(0xFF222630))
     ) {
-        // --- Channel Header ---
+        // --- Channel & Direct Message Header ---
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp)
                 .background(Color(0xFF1B1E26))
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Box {
+            Box(modifier = Modifier.weight(1f)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -177,49 +222,48 @@ fun ChatPanel(
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "# ${currentChat?.name ?: "chat"}",
+                        text = activeTitle,
                         color = Color.White,
                         fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (chats.size > 1) {
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.Default.ArrowDropDown,
-                            contentDescription = "Selecionar canal de texto",
-                            tint = Color(0xFF8E95A5),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Default.ArrowDropDown,
+                        contentDescription = "Selecionar chat ou DM",
+                        tint = Color(0xFF8E95A5),
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
 
-                if (chats.size > 1) {
-                    DropdownMenu(
-                        expanded = showChannelDropdown,
-                        onDismissRequest = { showChannelDropdown = false }
-                    ) {
+                DropdownMenu(
+                    expanded = showChannelDropdown,
+                    onDismissRequest = { showChannelDropdown = false },
+                    modifier = Modifier.heightIn(max = 420.dp).widthIn(min = 240.dp)
+                ) {
+                    if (chats.isNotEmpty()) {
+                        Text(
+                            text = "CANAIS DE TEXTO",
+                            color = Color(0xFF8E95A5),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
                         chats.forEach { chat ->
                             DropdownMenuItem(
                                 text = {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(
                                             text = "# ${chat.name}",
-                                            fontWeight = if (chat.id == activeChatId) FontWeight.Bold else FontWeight.Normal
+                                            fontWeight = if (chat.id == activeChatId) FontWeight.Bold else FontWeight.Normal,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
                                         if ((chat.unread ?: 0) > 0) {
                                             Spacer(modifier = Modifier.width(8.dp))
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .background(Color(0xFF4E75FF))
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                                            ) {
-                                                Text(
-                                                    text = "${chat.unread}",
-                                                    color = Color.White,
-                                                    fontSize = 11.sp
-                                                )
-                                            }
+                                            UnreadBadge(count = chat.unread ?: 0, hasMention = (chat.mentions ?: 0) > 0)
                                         }
                                     }
                                 },
@@ -230,26 +274,103 @@ fun ChatPanel(
                             )
                         }
                     }
+
+                    if (directChats.isNotEmpty()) {
+                        HorizontalDivider()
+                        Text(
+                            text = "MENSAGENS DIRETAS",
+                            color = Color(0xFF8E95A5),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                        directChats.forEach { dm ->
+                            DropdownMenuItem(
+                                text = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = "@ ${dm.peer.name}",
+                                            fontWeight = if (dm.id == activeChatId) FontWeight.Bold else FontWeight.Normal,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if ((dm.unread ?: 0) > 0) {
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            UnreadBadge(count = dm.unread ?: 0, hasMention = true)
+                                        }
+                                    }
+                                },
+                                onClick = {
+                                    showChannelDropdown = false
+                                    chatManager.selectChat(dm.id)
+                                }
+                            )
+                        }
+                    }
+
+                    val otherPeople = people.filter { !it.bot && it.id != myAccountId }
+                    if (otherPeople.isNotEmpty()) {
+                        HorizontalDivider()
+                        Text(
+                            text = "NOVA CONVERSA (PESSOAS)",
+                            color = Color(0xFF8E95A5),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                        otherPeople.forEach { person ->
+                            DropdownMenuItem(
+                                text = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        val avatarUrl = person.avatar?.let {
+                                            "$baseUrl/api/avatar/account/${person.id}?v=$it"
+                                        }
+                                        UserAvatar(
+                                            name = person.name,
+                                            avatarUrl = avatarUrl,
+                                            role = person.role,
+                                            presence = peoplePresence[person.id],
+                                            size = 20.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(text = person.name, fontSize = 13.sp)
+                                    }
+                                },
+                                onClick = {
+                                    showChannelDropdown = false
+                                    scope.launch { chatManager.openDirectChat(person.id) }
+                                }
+                            )
+                        }
+                    }
                 }
             }
 
-            IconButton(onClick = onClose) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Fechar chat",
-                    tint = Color(0xFF8E95A5),
-                    modifier = Modifier.size(20.dp)
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                activeChatId?.let { id ->
+                    IconButton(onClick = { chatManager.toggleSilenceChat(id) }) {
+                        Icon(
+                            imageVector = if (isSilenced) Icons.Default.NotificationsOff else Icons.Default.Notifications,
+                            contentDescription = if (isSilenced) "Ativar notificações" else "Silenciar chat",
+                            tint = if (isSilenced) Color(0xFFFFB74D) else Color(0xFF8E95A5),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                IconButton(onClick = onClose) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Fechar chat",
+                        tint = Color(0xFF8E95A5),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
 
         // --- Content Area ---
         if (!isChatAvailable) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .weight(1f)
-                    .padding(24.dp),
+                modifier = Modifier.fillMaxSize().weight(1f).padding(24.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -259,22 +380,18 @@ fun ChatPanel(
                 )
             }
         } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            ) {
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 if (isLoading) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(
-                            color = Color(0xFF4E75FF),
-                            modifier = Modifier.size(28.dp)
-                        )
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Color(0xFF4E75FF), modifier = Modifier.size(28.dp))
                     }
                 } else {
+                    val dividerAfterId = remember(messages, readWhenOpened, myAccountId) {
+                        val marker = readWhenOpened ?: return@remember null
+                        val firstUnread = messages.firstOrNull { it.id > marker && it.authorId != myAccountId }
+                        firstUnread?.id
+                    }
+
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
@@ -284,23 +401,14 @@ fun ChatPanel(
                         if (hasMore) {
                             item(key = "load_older_button") {
                                 Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 8.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (isLoadingOlder) {
-                                        CircularProgressIndicator(
-                                            color = Color(0xFF4E75FF),
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                        CircularProgressIndicator(color = Color(0xFF4E75FF), modifier = Modifier.size(20.dp))
                                     } else {
                                         TextButton(onClick = { chatManager.loadOlderMessages() }) {
-                                            Text(
-                                                text = "Carregar mensagens anteriores",
-                                                color = Color(0xFF4E75FF),
-                                                fontSize = 13.sp
-                                            )
+                                            Text("Carregar mensagens anteriores", color = Color(0xFF4E75FF), fontSize = 13.sp)
                                         }
                                     }
                                 }
@@ -308,21 +416,48 @@ fun ChatPanel(
                         }
 
                         items(messages, key = { it.id }) { message ->
+                            if (dividerAfterId == message.id) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                                ) {
+                                    HorizontalDivider(modifier = Modifier.weight(1f), color = Color(0xFFFF5252).copy(alpha = 0.6f))
+                                    Text(
+                                        text = " Novas mensagens ",
+                                        color = Color(0xFFFF6B6B),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    HorizontalDivider(modifier = Modifier.weight(1f), color = Color(0xFFFF5252).copy(alpha = 0.6f))
+                                }
+                            }
+
                             val author = authors[message.authorId]
+                            val msgReaders = readersByMessageId[message.id].orEmpty()
+                                .mapNotNull { authors[it]?.name }
+
                             ChatMessageItem(
                                 message = message,
                                 author = author,
                                 baseUrl = baseUrl,
                                 myAccountId = myAccountId,
                                 myRole = myRole,
+                                readerNames = msgReaders,
                                 onReply = { chatManager.setReplyingTo(message) },
+                                onReplyThread = { chatManager.openThread(message) },
+                                onEdit = { chatManager.setEditingMessage(message) },
+                                onCopy = {
+                                    val clipMgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipMgr.setPrimaryClip(ClipData.newPlainText("Mensagem Zoia", message.body))
+                                    Toast.makeText(context, "Texto copiado!", Toast.LENGTH_SHORT).show()
+                                },
                                 onDelete = { scope.launch { chatManager.deleteMessage(message.id) } },
                                 onToggleReaction = { emoji ->
                                     scope.launch {
                                         chatManager.toggleReaction(message.id, emoji, myAccountId)
                                     }
                                 },
-                                onImageClick = { mediaUrl -> selectedMediaUrl = mediaUrl }
+                                onMediaClick = { media -> viewedMedia = media }
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                         }
@@ -330,7 +465,118 @@ fun ChatPanel(
                 }
             }
 
-            // --- Reply Preview Bar ---
+            if (typingUsers.isNotEmpty()) {
+                val typingLabel = when (typingUsers.size) {
+                    1 -> "${typingUsers[0]} está digitando..."
+                    2 -> "${typingUsers[0]} e ${typingUsers[1]} estão digitando..."
+                    else -> "${typingUsers[0]} e mais ${typingUsers.size - 1} estão digitando..."
+                }
+                Text(
+                    text = typingLabel,
+                    color = Color(0xFF8E95A5),
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
+                )
+            }
+
+            if (commandSuggestions.isNotEmpty() || mentionSuggestions.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF1E222B))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    commandSuggestions.forEach { cmd ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { textInput = applyCommandCompletion(textInput, cmd.name) }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("!${cmd.name}", color = Color(0xFF4E75FF), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = cmd.description,
+                                color = Color(0xFF8E95A5),
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 8.dp)
+                            )
+                        }
+                    }
+                    mentionSuggestions.forEach { person ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    textInput = applyMentionCompletion(textInput, textInput.length, person.name)
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("@${person.name}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            }
+
+            if (mediaError != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF381A22))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = mediaError!!,
+                        color = Color(0xFFFF8A8A),
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { mediaError = null }, modifier = Modifier.size(20.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Fechar", tint = Color(0xFFFF8A8A), modifier = Modifier.size(14.dp))
+                    }
+                }
+            }
+
+            editingMessage?.let { editMsg ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF222A3A))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Edit, contentDescription = null, tint = Color(0xFF4E75FF), modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Editando mensagem: ${editMsg.body.take(40)}",
+                            color = Color(0xFFB0B7C3),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            chatManager.setEditingMessage(null)
+                            textInput = ""
+                        },
+                        modifier = Modifier.size(20.dp)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Cancelar edição", tint = Color(0xFF8E95A5), modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+
             replyingTo?.let { replyMsg ->
                 val replyAuthor = authors[replyMsg.authorId]?.name ?: "Usuário"
                 Row(
@@ -341,16 +587,8 @@ fun ChatPanel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Reply,
-                            contentDescription = null,
-                            tint = Color(0xFF4E75FF),
-                            modifier = Modifier.size(16.dp)
-                        )
+                    Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = null, tint = Color(0xFF4E75FF), modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Respondendo a $replyAuthor: ${replyMsg.body.take(40)}",
@@ -360,16 +598,8 @@ fun ChatPanel(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(
-                        onClick = { chatManager.setReplyingTo(null) },
-                        modifier = Modifier.size(20.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Cancelar resposta",
-                            tint = Color(0xFF8E95A5),
-                            modifier = Modifier.size(16.dp)
-                        )
+                    IconButton(onClick = { chatManager.setReplyingTo(null) }, modifier = Modifier.size(20.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Cancelar resposta", tint = Color(0xFF8E95A5), modifier = Modifier.size(16.dp))
                     }
                 }
             }
@@ -379,17 +609,16 @@ fun ChatPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color(0xFF1B1E26))
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Attach file / photo button
                 IconButton(
                     onClick = {
                         mediaPickerLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                         )
                     },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.AttachFile,
@@ -399,17 +628,49 @@ fun ChatPanel(
                     )
                 }
 
-                Spacer(modifier = Modifier.width(6.dp))
+                IconButton(
+                    onClick = { showGifPicker = true },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Gif,
+                        contentDescription = "Enviar GIF",
+                        tint = Color(0xFF8E95A5),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
 
-                // Text Field
+                Spacer(modifier = Modifier.width(4.dp))
+
+                fun submitComposer() {
+                    val body = textInput.trim()
+                    if (body.isEmpty() && editingMessage?.attachment == null) return
+                    val editing = editingMessage
+                    textInput = ""
+                    scope.launch {
+                        if (editing != null) {
+                            chatManager.editMessage(editing.id, body)
+                        } else {
+                            chatManager.sendMessage(body)
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = textInput,
-                    onValueChange = { textInput = it },
+                    onValueChange = { next ->
+                        textInput = next
+                        if (next.isNotBlank() && editingMessage == null) {
+                            chatManager.notifyTyping()
+                        }
+                    },
                     placeholder = {
                         Text(
-                            text = "Mensagem #${currentChat?.name ?: ""}",
+                            text = if (editingMessage != null) "Editar mensagem..." else "Mensagem $activeTitle",
                             color = Color(0xFF5F6675),
-                            fontSize = 14.sp
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     modifier = Modifier
@@ -427,28 +688,15 @@ fun ChatPanel(
                     ),
                     maxLines = 4,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = {
-                        val body = textInput.trim()
-                        if (body.isNotEmpty()) {
-                            textInput = ""
-                            scope.launch { chatManager.sendMessage(body) }
-                        }
-                    })
+                    keyboardActions = KeyboardActions(onSend = { submitComposer() })
                 )
 
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(4.dp))
 
-                // Send button
                 IconButton(
-                    onClick = {
-                        val body = textInput.trim()
-                        if (body.isNotEmpty()) {
-                            textInput = ""
-                            scope.launch { chatManager.sendMessage(body) }
-                        }
-                    },
-                    enabled = textInput.trim().isNotEmpty(),
-                    modifier = Modifier.size(36.dp)
+                    onClick = { submitComposer() },
+                    enabled = textInput.trim().isNotEmpty() || editingMessage?.attachment != null,
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
@@ -461,46 +709,53 @@ fun ChatPanel(
         }
     }
 
-    // --- Media Viewer Dialog ---
-    selectedMediaUrl?.let { mediaUrl ->
-        Dialog(onDismissRequest = { selectedMediaUrl = null }) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.9f))
-                    .clickable { selectedMediaUrl = null },
-                contentAlignment = Alignment.Center
-            ) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(mediaUrl)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = "Visualização da mídia",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp)
-                )
+    if (showGifPicker) {
+        GifPickerSheet(
+            apiClient = chatManager.apiClient,
+            onSelectGif = { gif ->
+                showGifPicker = false
+                scope.launch { chatManager.sendMessage(gif.url) }
+            },
+            onDismiss = { showGifPicker = false }
+        )
+    }
 
-                IconButton(
-                    onClick = { selectedMediaUrl = null },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(16.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Fechar imagem",
-                        tint = Color.White,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-            }
-        }
+    if (openThreadRootId != null) {
+        ThreadSheet(
+            chatManager = chatManager,
+            myAccountId = myAccountId,
+            myRole = myRole,
+            onDismiss = { chatManager.closeThread() }
+        )
+    }
+
+    viewedMedia?.let { media ->
+        MediaViewerDialog(
+            media = media,
+            apiClient = chatManager.apiClient,
+            onDismiss = { viewedMedia = null }
+        )
     }
 }
 
+@Composable
+private fun UnreadBadge(count: Int, hasMention: Boolean) {
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (hasMention) Color(0xFFFF5252) else Color(0xFF4E75FF))
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    ) {
+        Text(
+            text = if (count > 99) "99+" else "$count",
+            color = Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatMessageItem(
     message: ChatMessage,
@@ -508,10 +763,14 @@ private fun ChatMessageItem(
     baseUrl: String,
     myAccountId: String,
     myRole: String,
+    readerNames: List<String>,
     onReply: () -> Unit,
+    onReplyThread: () -> Unit,
+    onEdit: () -> Unit,
+    onCopy: () -> Unit,
     onDelete: () -> Unit,
     onToggleReaction: (String) -> Unit,
-    onImageClick: (String) -> Unit
+    onMediaClick: (ViewedMedia) -> Unit
 ) {
     val context = LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
@@ -519,61 +778,42 @@ private fun ChatMessageItem(
 
     val isMine = message.authorId == myAccountId
     val canDelete = isMine || myRole == "admin" || myRole == "super_admin"
-
     val authorName = author?.name ?: "Usuário"
-    val timeFormatted = remember(message.createdAt) { formatMessageTime(message.createdAt) }
+    val timeFormatted = remember(message.createdAt, message.sentAt) {
+        formatMessageTime(message.timestamp)
+    }
+    val avatarUrl = author?.avatar?.let { "$baseUrl/api/avatar/account/${message.authorId}?v=$it" }
+    val bodyIsGif = remember(message.body) { isGifMessage(message.body) }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .background(Color(0xFF14171E))
+            .combinedClickable(
+                onClick = {},
+                onLongClick = { showMenu = true }
+            )
             .padding(10.dp)
     ) {
-        // Avatar
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(Color(0xFF2A2E3A)),
-            contentAlignment = Alignment.Center
-        ) {
-            if (author?.avatar != null) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data("$baseUrl/api/avatar/${author.avatar}")
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Text(
-                    text = authorName.take(1).uppercase(),
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp
-                )
-            }
-        }
+        UserAvatar(name = authorName, avatarUrl = avatarUrl, size = 34.dp)
 
         Spacer(modifier = Modifier.width(10.dp))
 
-        // Body Content
         Column(modifier = Modifier.weight(1f)) {
-            // Author + Time Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     Text(
                         text = authorName,
                         color = if (author?.bot == true) Color(0xFF00D2D3) else Color(0xFFE4E7EB),
                         fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (author?.bot == true) {
                         Spacer(modifier = Modifier.width(4.dp))
@@ -586,67 +826,28 @@ private fun ChatMessageItem(
                             Text(text = "BOT", color = Color(0xFF00D2D3), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = timeFormatted,
-                        color = Color(0xFF5F6675),
-                        fontSize = 11.sp
-                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(text = timeFormatted, color = Color(0xFF5F6675), fontSize = 11.sp)
                     if (message.editedAt != null) {
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "(editado)",
-                            color = Color(0xFF5F6675),
-                            fontSize = 10.sp
-                        )
+                        Text(text = "(editado)", color = Color(0xFF5F6675), fontSize = 10.sp)
                     }
                 }
 
-                // Message Actions
                 Box {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = { showReactionPicker = true },
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.AddReaction,
-                                contentDescription = "Reagir",
-                                tint = Color(0xFF5F6675),
-                                modifier = Modifier.size(16.dp)
-                            )
+                        IconButton(onClick = { showReactionPicker = true }, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Default.AddReaction, contentDescription = "Reagir", tint = Color(0xFF5F6675), modifier = Modifier.size(15.dp))
                         }
-                        IconButton(
-                            onClick = onReply,
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Reply,
-                                contentDescription = "Responder",
-                                tint = Color(0xFF5F6675),
-                                modifier = Modifier.size(16.dp)
-                            )
+                        IconButton(onClick = onReply, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = "Responder", tint = Color(0xFF5F6675), modifier = Modifier.size(15.dp))
                         }
-                        if (canDelete) {
-                            IconButton(
-                                onClick = onDelete,
-                                modifier = Modifier.size(24.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Delete,
-                                    contentDescription = "Apagar mensagem",
-                                    tint = Color(0xFF5F6675),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
+                        IconButton(onClick = onReplyThread, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Default.Forum, contentDescription = "Thread", tint = Color(0xFF5F6675), modifier = Modifier.size(15.dp))
                         }
                     }
 
-                    // Quick Reaction Dropdown
-                    DropdownMenu(
-                        expanded = showReactionPicker,
-                        onDismissRequest = { showReactionPicker = false }
-                    ) {
+                    DropdownMenu(expanded = showReactionPicker, onDismissRequest = { showReactionPicker = false }) {
                         Row(modifier = Modifier.padding(6.dp)) {
                             QUICK_REACTIONS.forEach { emoji ->
                                 Text(
@@ -663,10 +864,43 @@ private fun ChatMessageItem(
                             }
                         }
                     }
+
+                    DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Responder") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = null) },
+                            onClick = { showMenu = false; onReply() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Responder em thread") },
+                            leadingIcon = { Icon(Icons.Default.Forum, contentDescription = null) },
+                            onClick = { showMenu = false; onReplyThread() }
+                        )
+                        if (isMine && !bodyIsGif) {
+                            DropdownMenuItem(
+                                text = { Text("Editar") },
+                                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                onClick = { showMenu = false; onEdit() }
+                            )
+                        }
+                        if (message.body.isNotBlank()) {
+                            DropdownMenuItem(
+                                text = { Text("Copiar texto") },
+                                leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                                onClick = { showMenu = false; onCopy() }
+                            )
+                        }
+                        if (canDelete) {
+                            DropdownMenuItem(
+                                text = { Text("Apagar", color = Color(0xFFFF6B6B)) },
+                                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFFFF6B6B)) },
+                                onClick = { showMenu = false; onDelete() }
+                            )
+                        }
+                    }
                 }
             }
 
-            // Reply Quote Snippet (if message is replying to another)
             message.replyTo?.let { reply ->
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(
@@ -688,16 +922,12 @@ private fun ChatMessageItem(
                 }
             }
 
-            // Attachment
             message.attachment?.let { attachment ->
                 Spacer(modifier = Modifier.height(6.dp))
+                val mediaUrl = "$baseUrl/api/chats/${message.chatId}/media/${attachment.id}"
                 if (attachment.kind == "image") {
-                    val mediaUrl = "$baseUrl/api/chats/${message.chatId}/media/${attachment.id}"
                     AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(mediaUrl)
-                            .crossfade(true)
-                            .build(),
+                        model = ImageRequest.Builder(context).data(mediaUrl).crossfade(true).build(),
                         contentDescription = attachment.name ?: "Imagem anexada",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
@@ -705,7 +935,7 @@ private fun ChatMessageItem(
                             .heightIn(max = 220.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .border(width = 1.dp, color = Color(0xFF2E3340), shape = RoundedCornerShape(8.dp))
-                            .clickable { onImageClick(mediaUrl) }
+                            .clickable { onMediaClick(ViewedMedia.Image(mediaUrl)) }
                     )
                 } else {
                     Row(
@@ -713,36 +943,51 @@ private fun ChatMessageItem(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(6.dp))
                             .background(Color(0xFF1E222B))
-                            .padding(8.dp),
+                            .clickable {
+                                onMediaClick(ViewedMedia.Video(mediaUrl, attachment.id, attachment.name ?: "Vídeo"))
+                            }
+                            .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Videocam,
-                            contentDescription = null,
+                            imageVector = Icons.Default.PlayCircleOutline,
+                            contentDescription = "Reproduzir vídeo",
                             tint = Color(0xFF4E75FF),
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(26.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = attachment.name ?: "Vídeo",
+                            text = attachment.name ?: "Assistir vídeo",
                             color = Color.White,
-                            fontSize = 12.sp
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
 
-            // Text Body
-            if (message.body.isNotEmpty()) {
+            if (bodyIsGif) {
+                Spacer(modifier = Modifier.height(6.dp))
+                AsyncImage(
+                    model = ImageRequest.Builder(context).data(message.body.trim()).crossfade(true).build(),
+                    contentDescription = "GIF",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 200.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onMediaClick(ViewedMedia.Image(message.body.trim())) }
+                )
+            } else if (message.body.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = renderMentions(message.body),
+                    text = formatChatMarkdown(message.body),
                     color = Color(0xFFD6DAE0),
                     fontSize = 14.sp
                 )
             }
 
-            // Reactions Row
             if (message.reactions.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
@@ -772,33 +1017,49 @@ private fun ChatMessageItem(
                     }
                 }
             }
+
+            message.thread?.takeIf { it.count > 0 }?.let { thread ->
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFF1E2432))
+                        .clickable { onReplyThread() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Icon(Icons.Default.Forum, contentDescription = null, tint = Color(0xFF4E75FF), modifier = Modifier.size(13.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (thread.count == 1) "1 resposta na thread" else "${thread.count} respostas na thread",
+                        color = Color(0xFF8DB0FF),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            if (readerNames.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Visto por ${readerNames.joinToString(", ")}",
+                    color = Color(0xFF5F6675),
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
 
-private fun renderMentions(text: String): androidx.compose.ui.text.AnnotatedString {
-    return buildAnnotatedString {
-        val parts = text.split(" ")
-        parts.forEachIndexed { index, part ->
-            if (part.startsWith("@") && part.length > 1) {
-                withStyle(SpanStyle(color = Color(0xFF4E75FF), fontWeight = FontWeight.Bold)) {
-                    append(part)
-                }
-            } else {
-                append(part)
-            }
-            if (index < parts.size - 1) append(" ")
-        }
-    }
-}
+private val TIME_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
 
 private fun formatMessageTime(createdAt: String): String {
     return try {
-        val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
-        val date = isoFormat.parse(createdAt.take(19)) ?: return ""
-        val displayFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
-        displayFormat.format(date)
+        TIME_FORMATTER.format(Instant.parse(createdAt))
     } catch (_: Exception) {
-        ""
+        if (createdAt.length >= 16) createdAt.substring(11, 16) else ""
     }
 }

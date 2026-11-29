@@ -38,3 +38,38 @@ data class AvatarResponse(
     val ok: Boolean = true,
     val avatar: String
 )
+
+@Serializable
+data class DeviceInfo(
+    val id: String,
+    val name: String,
+    val createdAt: String,
+    val lastSeen: String? = null,
+    val current: Boolean = false
+)
+
+@Serializable
+data class DevicesResponse(
+    val devices: List<DeviceInfo> = emptyList()
+)
+
+@Serializable
+data class ChangePasswordRequest(
+    val currentPassword: String,
+    val newPassword: String
+)
+
+@Serializable
+data class ChangePasswordResponse(
+    val ok: Boolean = true,
+    val signedOut: Int = 0
+)
+
+@Serializable
+data class SetRoomsLimitRequest(val max: Int)
+
+@Serializable
+data class SetAwayRoomRequest(val channel: String?)
+
+@Serializable
+data class MoveDeviceRequest(val channel: String)

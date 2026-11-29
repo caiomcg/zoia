@@ -24,6 +24,7 @@ sealed class SessionState {
         val role: String = "user",
         val accountId: String = "",
         val avatar: String? = null,
+        val birthday: String? = null,
     ) : SessionState() {
         val isAdmin: Boolean get() = role == "admin" || role == "super_admin"
     }
@@ -66,7 +67,8 @@ class SessionManager(
                 deviceId = session.id,
                 role = session.role,
                 accountId = session.accountId,
-                avatar = session.avatar
+                avatar = session.avatar,
+                birthday = session.birthday
             )
         }
 
@@ -208,6 +210,20 @@ class SessionManager(
                 _sessionState.value = current.copy(avatar = null)
             }
             Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is kotlin.coroutines.cancellation.CancellationException) throw e
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setBirthday(mmDd: String): Result<String> {
+        return try {
+            val res = apiClient.setBirthday(mmDd)
+            val current = _sessionState.value
+            if (current is SessionState.Authenticated) {
+                _sessionState.value = current.copy(birthday = res.birthday)
+            }
+            Result.success(res.birthday)
         } catch (e: Exception) {
             if (e is kotlin.coroutines.cancellation.CancellationException) throw e
             Result.failure(e)

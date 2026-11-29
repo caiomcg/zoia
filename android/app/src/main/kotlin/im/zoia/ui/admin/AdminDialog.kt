@@ -46,6 +46,8 @@ fun AdminDialog(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var busyAccountId by remember { mutableStateOf<String?>(null) }
     var issuedCode by remember { mutableStateOf<Pair<String, IssuedResetCode>?>(null) }
+    var renamingAccount by remember { mutableStateOf<AdminAccount?>(null) }
+    var renameText by remember { mutableStateOf("") }
 
     val isSuperAdmin = myRole == "super_admin"
 
@@ -125,6 +127,59 @@ fun AdminDialog(
             dismissButton = {
                 TextButton(onClick = { issuedCode = null }) {
                     Text("Fechar", color = Color(0xFF8E95A5))
+                }
+            }
+        )
+    }
+
+    renamingAccount?.let { target ->
+        AlertDialog(
+            onDismissRequest = { renamingAccount = null },
+            containerColor = Color(0xFF161920),
+            title = {
+                Text(
+                    text = "Renomear ${target.name.ifBlank { target.email }}",
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    label = { Text("Novo nome", color = Color(0xFF8E95A5)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val next = renameText.trim()
+                        if (next.isEmpty() || next.length > 32) return@Button
+                        renamingAccount = null
+                        scope.launch {
+                            busyAccountId = target.id
+                            try {
+                                apiClient.adminRenameAccount(target.id, next)
+                                loadAccounts()
+                            } catch (e: Exception) {
+                                errorMessage = e.message ?: "Erro ao renomear conta."
+                            } finally {
+                                busyAccountId = null
+                            }
+                        }
+                    },
+                    enabled = renameText.trim().isNotEmpty() && renameText.trim().length <= 32,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E5BFF))
+                ) {
+                    Text("Salvar", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingAccount = null }) {
+                    Text("Cancelar", color = Color(0xFF8E95A5))
                 }
             }
         )
@@ -305,6 +360,10 @@ fun AdminDialog(
                                                 }
                                             }
                                         },
+                                        onRename = {
+                                            renameText = item.name
+                                            renamingAccount = item
+                                        },
                                         onToggleRole = {
                                             scope.launch {
                                                 busyAccountId = item.id
@@ -414,6 +473,7 @@ private fun MemberAccountItem(
     isSuperAdmin: Boolean,
     isBusy: Boolean,
     onResetPassword: () -> Unit,
+    onRename: () -> Unit,
     onToggleRole: () -> Unit,
     onToggleStatus: () -> Unit
 ) {
@@ -495,7 +555,16 @@ private fun MemberAccountItem(
         }
 
         if (canManage) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                IconButton(onClick = onRename, enabled = !isBusy) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "Renomear",
+                        tint = Color(0xFFB0B7C3),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
                 // Reset password button
                 IconButton(onClick = onResetPassword, enabled = !isBusy) {
                     Icon(

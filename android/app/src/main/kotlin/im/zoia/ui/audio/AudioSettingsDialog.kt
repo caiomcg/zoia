@@ -1,12 +1,14 @@
 package im.zoia.ui.audio
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -18,9 +20,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.twilio.audioswitch.AudioDevice
 import im.zoia.livekit.LiveKitRoomManager
 
@@ -57,6 +61,11 @@ fun formatInputDeviceName(device: AudioDeviceInfo): Pair<String, ImageVector> {
 @Composable
 fun AudioSettingsDialog(
     roomManager: LiveKitRoomManager,
+    callBarVertical: Boolean = false,
+    callBarLarge: Boolean = true,
+    onSetCallBarVertical: (Boolean) -> Unit = {},
+    onSetCallBarLarge: (Boolean) -> Unit = {},
+    onResetCallBarPosition: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val availableOutputs by roomManager.availableOutputs.collectAsState()
@@ -67,9 +76,25 @@ fun AudioSettingsDialog(
     val outputVolume by roomManager.outputVolume.collectAsState()
     val isInVoice by roomManager.isInVoice.collectAsState()
     val isMicMuted by roomManager.isMicrophoneMuted.collectAsState()
+    val isHearYourself by roomManager.isHearYourself.collectAsState()
+    val context = LocalContext.current
+
+    val micPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            roomManager.setHearYourself(true)
+        }
+    }
 
     LaunchedEffect(Unit) {
         roomManager.refreshAudioDevices()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            roomManager.setHearYourself(false)
+        }
     }
 
     AlertDialog(
@@ -352,6 +377,125 @@ fun AudioSettingsDialog(
                                 fontSize = 12.sp,
                                 lineHeight = 16.sp
                             )
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isHearYourself) Color(0xFF283655) else Color(0xFF222630))
+                                    .clickable {
+                                        if (!isHearYourself) {
+                                            val granted = ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.RECORD_AUDIO
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                            if (granted) {
+                                                roomManager.setHearYourself(true)
+                                            } else {
+                                                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            }
+                                        } else {
+                                            roomManager.setHearYourself(false)
+                                        }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        text = "Ouvir a si mesmo",
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = "Use fones. Ensurdece a chamada enquanto testa.",
+                                        color = Color(0xFF8E95A5),
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                Switch(
+                                    checked = isHearYourself,
+                                    onCheckedChange = { enabled ->
+                                        if (enabled) {
+                                            val granted = ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.RECORD_AUDIO
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                            if (granted) {
+                                                roomManager.setHearYourself(true)
+                                            } else {
+                                                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            }
+                                        } else {
+                                            roomManager.setHearYourself(false)
+                                        }
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = Color(0xFF4E75FF),
+                                        uncheckedThumbColor = Color(0xFF8E95A5),
+                                        uncheckedTrackColor = Color(0xFF161920)
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    // Call Control Bar layout preferences (Horizontal/Vertical, Small/Large)
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Barra de Controle de Chamada",
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = !callBarVertical,
+                                    onClick = { onSetCallBarVertical(false) },
+                                    label = { Text("Horizontal", fontSize = 12.sp) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                FilterChip(
+                                    selected = callBarVertical,
+                                    onClick = { onSetCallBarVertical(true) },
+                                    label = { Text("Vertical (arrastável)", fontSize = 12.sp) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = !callBarLarge,
+                                    onClick = { onSetCallBarLarge(false) },
+                                    label = { Text("Tamanho Pequeno", fontSize = 12.sp) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                FilterChip(
+                                    selected = callBarLarge,
+                                    onClick = { onSetCallBarLarge(true) },
+                                    label = { Text("Tamanho Grande", fontSize = 12.sp) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (callBarVertical) {
+                                TextButton(
+                                    onClick = onResetCallBarPosition,
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                                ) {
+                                    Text("Restaurar posição padrão da barra", color = Color(0xFF4E75FF), fontSize = 12.sp)
+                                }
+                            }
                         }
                     }
 

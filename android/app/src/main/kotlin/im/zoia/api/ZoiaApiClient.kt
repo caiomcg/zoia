@@ -1,7 +1,10 @@
 package im.zoia.api
 
+import android.content.ContentResolver
+import android.net.Uri
 import im.zoia.auth.CredentialStore
 import im.zoia.chat.*
+import im.zoia.schedule.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -12,11 +15,15 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
+import okio.source
 import java.io.IOException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -54,6 +61,7 @@ data class SessionResponse(
     val email: String,
     val role: String,
     val status: String,
+    val birthday: String? = null,
     val pendingApprovals: Int? = null,
     val deviceCredential: String? = null,
     val deviceId: String? = null,
@@ -85,13 +93,34 @@ data class RoomParticipant(
     val name: String,
     val avatar: String? = null,
     /** "admin" or "super_admin" from the server's own records; absent for a user. */
-    val role: String? = null
+    val role: String? = null,
+    val bot: Boolean = false,
+    val voice: Boolean = false,
+    val muted: Boolean = false,
+    val deafened: Boolean = false
 )
+
+@Serializable
+data class BroadcastSource(
+    val name: String? = null,
+    val kind: String? = null
+) {
+    val displayLabel: String?
+        get() = when {
+            !name.isNullOrBlank() -> name
+            kind == "camera" -> "Câmera"
+            kind == "window" -> "Janela"
+            kind == "screen" -> "Tela"
+            else -> null
+        }
+}
 
 @Serializable
 data class RoomBroadcaster(
     val identity: String,
-    val name: String
+    val name: String,
+    val source: BroadcastSource? = null,
+    val preview: String? = null
 )
 
 @Serializable
@@ -109,7 +138,12 @@ data class RoomInfo(
 data class RoomsYou(val role: String, val pendingApprovals: Int? = null)
 
 @Serializable
-data class RoomsResponse(val rooms: List<RoomInfo>, val max: Int = 5, val you: RoomsYou? = null)
+data class RoomsResponse(
+    val rooms: List<RoomInfo>,
+    val max: Int = 5,
+    val ceiling: Int = 20,
+    val you: RoomsYou? = null
+)
 
 @Serializable
 data class RenameRequest(val name: String)
@@ -133,7 +167,10 @@ class ApiException(val statusCode: Int, message: String) : IOException("HTTP $st
 }
 
 class ZoiaApiClient(private val credentialStore: CredentialStore) {
-    private val json = Json { ignoreUnknownKeys = true }
+    internal val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+    }
     private val mediaTypeJson = "application/json; charset=utf-8".toMediaType()
 
     // In-memory cookie store for session cookies
@@ -160,6 +197,14 @@ class ZoiaApiClient(private val credentialStore: CredentialStore) {
         .cookieJar(cookieJar)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    /**
+     * Long-lived client for SSE (/api/chats/events). The server sends heartbeats
+     * every 25s, so a 15s readTimeout would reconnect endlessly.
+     */
+    val sseHttpClient: OkHttpClient = httpClient.newBuilder()
+        .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 
     val serverUrl: String?
@@ -309,6 +354,43 @@ class ZoiaApiClient(private val credentialStore: CredentialStore) {
             executeCall(request)
         }
 
+    // ---- stage & previews (ADR 0005 / ADR 0056) ----
+
+    suspend fun claimStage(room: String? = null): OkResponse =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val body = json.encodeToString(VoiceRequest(room))
+            val request = Request.Builder()
+                .url("$baseUrl/api/stage/claim")
+                .post(body.toRequestBody(mediaTypeJson))
+                .build()
+            executeCall(request)
+        }
+
+    suspend fun releaseStage(room: String? = null): OkResponse =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val body = json.encodeToString(VoiceRequest(room))
+            val request = Request.Builder()
+                .url("$baseUrl/api/stage/release")
+                .post(body.toRequestBody(mediaTypeJson))
+                .build()
+            executeCall(request)
+        }
+
+    suspend fun uploadStagePreview(room: String?, jpegBytes: ByteArray): OkResponse =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val url = if (room != null) {
+                "$baseUrl/api/stage/preview?room=${URLEncoder.encode(room, StandardCharsets.UTF_8.toString())}"
+            } else {
+                "$baseUrl/api/stage/preview"
+            }
+            val body = jpegBytes.toRequestBody("image/jpeg".toMediaTypeOrNull())
+            val request = Request.Builder().url(url).put(body).build()
+            executeCall(request)
+        }
+
     // ---- chats (ADR 0036) ----
 
     suspend fun getChats(): ChatListResponse =
@@ -379,6 +461,47 @@ class ZoiaApiClient(private val credentialStore: CredentialStore) {
             executeCall(request)
         }
 
+    suspend fun sendChatMediaFromUri(
+        chatId: String,
+        contentResolver: ContentResolver,
+        uri: Uri,
+        fileName: String,
+        mimeType: String,
+        contentLength: Long = -1L,
+        caption: String = "",
+        replyTo: String? = null,
+        mentions: List<String> = emptyList()
+    ): SendMessageResponse =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val encName = URLEncoder.encode(fileName, StandardCharsets.UTF_8.toString())
+            val encCaption = URLEncoder.encode(caption, StandardCharsets.UTF_8.toString())
+            var url = "$baseUrl/api/chats/$chatId/media?name=$encName&caption=$encCaption"
+            if (replyTo != null) {
+                url += "&replyTo=${URLEncoder.encode(replyTo, StandardCharsets.UTF_8.toString())}"
+            }
+            if (mentions.isNotEmpty()) {
+                val encMentions = URLEncoder.encode(mentions.joinToString(","), StandardCharsets.UTF_8.toString())
+                url += "&mentions=$encMentions"
+            }
+            val mediaType = mimeType.toMediaTypeOrNull()
+            val body = object : RequestBody() {
+                override fun contentType(): MediaType? = mediaType
+                override fun contentLength(): Long = contentLength
+                override fun writeTo(sink: BufferedSink) {
+                    val stream = contentResolver.openInputStream(uri)
+                        ?: throw IOException("Não foi possível ler o arquivo selecionado.")
+                    stream.use { input ->
+                        input.source().use { source ->
+                            sink.writeAll(source)
+                        }
+                    }
+                }
+            }
+            val request = Request.Builder().url(url).post(body).build()
+            executeCall(request)
+        }
+
     suspend fun editChatMessage(
         chatId: String,
         messageId: String,
@@ -426,6 +549,51 @@ class ZoiaApiClient(private val credentialStore: CredentialStore) {
                 .url("$baseUrl/api/chats/$chatId/read")
                 .post(payload.toRequestBody(mediaTypeJson))
                 .build()
+            executeCall(request)
+        }
+
+    suspend fun openDirectChat(accountId: String): DirectChatInfo =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val payload = json.encodeToString(OpenDirectChatRequest(accountId))
+            val request = Request.Builder()
+                .url("$baseUrl/api/chats/direct")
+                .post(payload.toRequestBody(mediaTypeJson))
+                .build()
+            val resp: OpenDirectChatResponse = executeCall(request)
+            resp.chat
+        }
+
+    suspend fun getChatCommands(chatId: String): List<ChatCommand> =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val request = Request.Builder()
+                .url("$baseUrl/api/chats/$chatId/commands")
+                .get()
+                .build()
+            val resp: ChatCommandsResponse = executeCall(request)
+            resp.commands
+        }
+
+    suspend fun sendTyping(chatId: String) {
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: return@withContext
+            val request = Request.Builder()
+                .url("$baseUrl/api/chats/$chatId/typing")
+                .post("{}".toRequestBody(mediaTypeJson))
+                .build()
+            try {
+                httpClient.newCall(request).execute().close()
+            } catch (_: Exception) {}
+        }
+    }
+
+    suspend fun searchGifs(query: String, page: Int = 1): GifSearchResponse =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val encQ = URLEncoder.encode(query.trim(), StandardCharsets.UTF_8.toString())
+            val url = "$baseUrl/api/gifs?q=$encQ&page=$page"
+            val request = Request.Builder().url(url).get().build()
             executeCall(request)
         }
 
@@ -532,6 +700,204 @@ class ZoiaApiClient(private val credentialStore: CredentialStore) {
             val request = Request.Builder()
                 .url("$baseUrl/api/rooms/$roomId")
                 .delete()
+                .build()
+            executeCall(request)
+        }
+
+    // ---- Presence (ADR 0038) ----
+
+    suspend fun getPresence(): PresenceStateResponse =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val request = Request.Builder().url("$baseUrl/api/presence").get().build()
+            executeCall(request)
+        }
+
+    suspend fun setPresence(status: String): SetPresenceResponse =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val payload = json.encodeToString(SetPresenceRequest(status))
+            val request = Request.Builder()
+                .url("$baseUrl/api/presence")
+                .put(payload.toRequestBody(mediaTypeJson))
+                .build()
+            executeCall(request)
+        }
+
+    suspend fun reportIdle(idle: Boolean) {
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: return@withContext
+            val payload = json.encodeToString(IdleReportRequest(idle))
+            val request = Request.Builder()
+                .url("$baseUrl/api/presence/idle")
+                .post(payload.toRequestBody(mediaTypeJson))
+                .build()
+            try {
+                httpClient.newCall(request).execute().close()
+            } catch (_: Exception) {}
+        }
+    }
+
+    // ---- Schedule & Birthdays (ADR 0050 / 0055 / 0056) ----
+
+    suspend fun getSchedule(): List<ScheduledEvent> =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val request = Request.Builder().url("$baseUrl/api/schedule").get().build()
+            val resp: ScheduleListResponse = executeCall(request)
+            resp.events
+        }
+
+    suspend fun getBirthdays(): List<PersonBirthday> =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val request = Request.Builder().url("$baseUrl/api/schedule/birthdays").get().build()
+            val resp: BirthdaysResponse = executeCall(request)
+            resp.birthdays
+        }
+
+    suspend fun createEvent(req: CreateOrUpdateEventRequest): ScheduledEvent =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val payload = json.encodeToString(req)
+            val request = Request.Builder()
+                .url("$baseUrl/api/schedule")
+                .post(payload.toRequestBody(mediaTypeJson))
+                .build()
+            val resp: EventResponse = executeCall(request)
+            resp.event
+        }
+
+    suspend fun updateEvent(id: String, req: CreateOrUpdateEventRequest): ScheduledEvent =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val payload = json.encodeToString(req)
+            val request = Request.Builder()
+                .url("$baseUrl/api/schedule/$id")
+                .patch(payload.toRequestBody(mediaTypeJson))
+                .build()
+            val resp: EventResponse = executeCall(request)
+            resp.event
+        }
+
+    suspend fun deleteEvent(id: String): OkResponse =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val request = Request.Builder().url("$baseUrl/api/schedule/$id").delete().build()
+            executeCall(request)
+        }
+
+    suspend fun rsvpEvent(id: String, answer: String?): ScheduledEvent =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val payload = json.encodeToString(RsvpRequest(answer))
+            val request = Request.Builder()
+                .url("$baseUrl/api/schedule/$id/rsvp")
+                .put(payload.toRequestBody(mediaTypeJson))
+                .build()
+            val resp: EventResponse = executeCall(request)
+            resp.event
+        }
+
+    suspend fun setBirthday(birthdayMmDd: String): SetBirthdayResponse =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val payload = json.encodeToString(SetBirthdayRequest(birthdayMmDd))
+            val request = Request.Builder()
+                .url("$baseUrl/api/birthday")
+                .put(payload.toRequestBody(mediaTypeJson))
+                .build()
+            executeCall(request)
+        }
+
+    // ---- Devices, Password & Extended Admin ----
+
+    suspend fun getMyDevices(): List<DeviceInfo> =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val request = Request.Builder().url("$baseUrl/api/devices").get().build()
+            val resp: DevicesResponse = executeCall(request)
+            resp.devices
+        }
+
+    suspend fun revokeDevice(deviceId: String): OkResponse =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val request = Request.Builder().url("$baseUrl/api/devices/$deviceId").delete().build()
+            executeCall(request)
+        }
+
+    suspend fun changePassword(currentPassword: String, newPassword: String): ChangePasswordResponse =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val payload = json.encodeToString(ChangePasswordRequest(currentPassword, newPassword))
+            val request = Request.Builder()
+                .url("$baseUrl/api/password")
+                .post(payload.toRequestBody(mediaTypeJson))
+                .build()
+            executeCall(request)
+        }
+
+    suspend fun adminRenameAccount(accountId: String, name: String): OkResponse =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val payload = json.encodeToString(RenameRequest(name))
+            val request = Request.Builder()
+                .url("$baseUrl/api/admin/accounts/$accountId/name")
+                .post(payload.toRequestBody(mediaTypeJson))
+                .build()
+            executeCall(request)
+        }
+
+    suspend fun adminMoveDevice(deviceId: String, channelId: String): OkResponse =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val payload = json.encodeToString(MoveDeviceRequest(channelId))
+            val request = Request.Builder()
+                .url("$baseUrl/api/admin/devices/$deviceId/move")
+                .post(payload.toRequestBody(mediaTypeJson))
+                .build()
+            executeCall(request)
+        }
+
+    suspend fun adminDisconnectDevice(deviceId: String): OkResponse =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val request = Request.Builder()
+                .url("$baseUrl/api/admin/devices/$deviceId/disconnect")
+                .post("{}".toRequestBody(mediaTypeJson))
+                .build()
+            executeCall(request)
+        }
+
+    suspend fun adminKickDevice(deviceId: String): OkResponse =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val request = Request.Builder()
+                .url("$baseUrl/api/admin/devices/$deviceId/kick")
+                .post("{}".toRequestBody(mediaTypeJson))
+                .build()
+            executeCall(request)
+        }
+
+    suspend fun setRoomsLimit(max: Int): OkResponse =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val payload = json.encodeToString(SetRoomsLimitRequest(max))
+            val request = Request.Builder()
+                .url("$baseUrl/api/rooms/limit")
+                .put(payload.toRequestBody(mediaTypeJson))
+                .build()
+            executeCall(request)
+        }
+
+    suspend fun setAwayRoom(channelId: String?): OkResponse =
+        withContext(Dispatchers.IO) {
+            val baseUrl = serverUrl ?: throw IllegalStateException("Servidor não configurado.")
+            val payload = json.encodeToString(SetAwayRoomRequest(channelId))
+            val request = Request.Builder()
+                .url("$baseUrl/api/rooms/away")
+                .put(payload.toRequestBody(mediaTypeJson))
                 .build()
             executeCall(request)
         }
