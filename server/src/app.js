@@ -20,6 +20,7 @@ import { canManage, isAdmin, isBot } from './accounts.js';
 import { MAX_NAME_LENGTH } from './names.js';
 import { chatRoutes, createChatHub } from './chat-routes.js';
 import { gifRoutes } from './gif-routes.js';
+import { emojiRoutes } from './emoji-routes.js';
 import { scheduleRoutes } from './schedule-routes.js';
 import { addonRoutes } from './addon-routes.js';
 import { addonAdminRoutes } from './addon-admin.js';
@@ -52,6 +53,8 @@ export function createApp({
   eventStore = null,
   messageStore = () => null,
   chatMediaStore = null,
+  // This server's own emoji (ADR 0057); without it there are none.
+  customEmojiStore = null,
   // Installed addons (ADR 0041); without it there is no addon API.
   addonStore = null,
   // The addon host's client; null when addons are off. Tests pass a fake.
@@ -1442,6 +1445,7 @@ export function createApp({
         // Addons hear what is written in the chats they are bound to.
         onMessage: addonApi?.onMessage,
         commandsIn: addonStore ? (chatId) => addonStore.commandsIn(chatId) : null,
+        customEmoji: customEmojiStore,
         // Tests shorten these; undefined keeps the defaults.
         sendLimit: config.chat?.sendLimit,
         typingLimit: config.chat?.typingLimit,
@@ -1472,6 +1476,19 @@ export function createApp({
 
   // Whose machine is in use, for the idle sweep that index.js starts (ADR 0037).
   app.locals.presence = presence;
+
+  // This server's own emoji (ADR 0057), told on the chat's stream.
+  if (customEmojiStore) {
+    app.use(
+      '/api/emoji',
+      emojiRoutes({
+        emoji: customEmojiStore,
+        requireSession,
+        hub: chatHub,
+        limit: config.emoji?.limit,
+      }),
+    );
+  }
 
   // GIFs from KLIPY (ADR 0051), searched here so the key stays on the server.
   app.use(
