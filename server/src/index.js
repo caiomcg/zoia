@@ -10,6 +10,7 @@ import { createWhipPublisher } from './whip.js';
 import { createReportStore } from './reports.js';
 import { CHANNEL_CEILING, createChannelStore } from './channels.js';
 import { createAvatarStore } from './avatars.js';
+import { createCustomEmojiStore } from './custom-emoji.js';
 import { openStores } from './stores.js';
 import { createLimitSetting } from './settings.js';
 import { connectInBackground } from './scylla.js';
@@ -118,6 +119,7 @@ const app = createApp({
   eventStore,
   addonStore,
   messageStore: () => messageStore,
+  customEmojiStore: createCustomEmojiStore({ db, dir: config.emojiDir }),
   chatMediaStore: createMediaStore({
     dir: config.chat.mediaDir,
     capBytes: config.chat.mediaCapBytes,

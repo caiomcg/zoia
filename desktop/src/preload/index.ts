@@ -187,6 +187,12 @@ const bridge: ZoiaBridge = {
     },
     avatar: (accountId, version) => ipcRenderer.invoke(IPC.chatAvatar, accountId, version),
   },
+  emoji: {
+    list: () => ipcRenderer.invoke(IPC.emojiList),
+    add: (name, bytes) => ipcRenderer.invoke(IPC.emojiAdd, name, bytes),
+    remove: (name) => ipcRenderer.invoke(IPC.emojiRemove, name),
+    image: (name, version) => ipcRenderer.invoke(IPC.emojiImage, name, version),
+  },
   notify: {
     show: (id, title, body) => ipcRenderer.invoke(IPC.notifyShow, id, title, body),
     onClick: (cb) => {

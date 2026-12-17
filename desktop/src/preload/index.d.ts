@@ -42,6 +42,7 @@ import type {
   Presence,
   PresenceState,
   GifResult,
+  CustomEmoji,
   Birthday,
 } from '../shared/ipc';
 import type { SoundPage } from '../shared/soundboard';
@@ -311,6 +312,16 @@ export interface ZoiaBridge {
     onEvent(cb: (event: ChatEvent) => void): () => void;
     /** An author's picture as a data: URL, or null when they have none. */
     avatar(accountId: string, version: string): Promise<string | null>;
+  };
+  /** This server's own emoji (ADR 0057); changes arrive through chat.onEvent. */
+  emoji: {
+    list(): Promise<ActionOutcome<CustomEmoji[]>>;
+    /** Adds one under `name`: a PNG, JPEG, WebP or GIF of at most CUSTOM_EMOJI_MAX_BYTES. */
+    add(name: string, bytes: Uint8Array): Promise<ActionOutcome<CustomEmoji>>;
+    /** Removes one you added, or anyone's as an admin. */
+    remove(name: string): Promise<ActionOutcome>;
+    /** Its picture as a data: URL, or null when it is gone. */
+    image(name: string, version: string): Promise<string | null>;
   };
   /** Scheduled events (ADR 0050); changes arrive through chat.onEvent. */
   /** Windows' own notifications, sent from the main process (see notify.ts). */

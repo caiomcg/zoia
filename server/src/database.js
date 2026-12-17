@@ -152,6 +152,18 @@ export const TABLES = {
       subjectId: 'text',
     },
   },
+  // This server's own emoji (ADR 0057). The id is the name people type
+  // between colons; the picture is a file named by its version.
+  custom_emoji: {
+    fields: {
+      id: 'text',
+      type: 'text',
+      version: 'text',
+      size: 'integer',
+      createdBy: 'text',
+      createdAt: 'text',
+    },
+  },
 };
 
 /**
@@ -317,6 +329,18 @@ const MIGRATIONS = [
   ALTER TABLE events ADD COLUMN subject_id TEXT REFERENCES accounts (id) ON DELETE CASCADE;
   CREATE UNIQUE INDEX one_birthday_a_day ON events (subject_id, starts_at)
     WHERE kind = 'birthday';
+  `,
+  `
+  -- Emoji of this server's own (ADR 0057), typed as :name:. They stay when
+  -- whoever added them is gone.
+  CREATE TABLE custom_emoji (
+    id TEXT PRIMARY KEY CHECK (id GLOB '[a-z0-9]*' AND length(id) BETWEEN 2 AND 32),
+    type TEXT NOT NULL CHECK (type IN ('image/png', 'image/jpeg', 'image/gif', 'image/webp')),
+    version TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    created_by TEXT REFERENCES accounts (id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+  ) STRICT;
   `,
 ];
 

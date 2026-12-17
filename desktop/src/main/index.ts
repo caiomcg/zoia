@@ -32,7 +32,13 @@ import * as shortcuts from './shortcuts';
 import * as soundboard from './soundboard';
 import { isShortcutAction } from '../shared/shortcuts';
 import { isLanguagePreference } from '../shared/i18n';
-import { CHAT_MEDIA_MAX_BYTES, IDLE_AWAY_MS, IPC, PRESENCES } from '../shared/ipc';
+import {
+  CHAT_MEDIA_MAX_BYTES,
+  CUSTOM_EMOJI_MAX_BYTES,
+  IDLE_AWAY_MS,
+  IPC,
+  PRESENCES,
+} from '../shared/ipc';
 import type { Birthday, ChatSendExtras, GpuStatus, ScheduledEventInput } from '../shared/ipc';
 import {
   checkForUpdate,
@@ -674,6 +680,20 @@ function registerIpc(): void {
       typeof query === 'string' ? query : '',
       Math.max(1, Math.floor(Number(page) || 1)),
     ),
+  );
+  // This server's own emoji (ADR 0057).
+  ipcMain.handle(IPC.emojiList, () => api.emojiList());
+  ipcMain.handle(IPC.emojiAdd, (_event, name: unknown, bytes: unknown) => {
+    if (!(bytes instanceof Uint8Array) || bytes.length > CUSTOM_EMOJI_MAX_BYTES) {
+      return { ok: false, error: 'emoji_too_large' };
+    }
+    return api.emojiAdd(String(name), bytes);
+  });
+  ipcMain.handle(IPC.emojiRemove, (_event, name: unknown) => api.emojiRemove(String(name)));
+  ipcMain.handle(IPC.emojiImage, (_event, name: unknown, version: unknown) =>
+    typeof name === 'string' && typeof version === 'string'
+      ? api.emojiImage(name, version).catch(() => null)
+      : null,
   );
   ipcMain.handle(IPC.chatCopyMedia, (_event, chatId: unknown, mediaId: unknown) =>
     copyMedia(String(chatId), String(mediaId)),
