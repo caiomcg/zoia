@@ -248,6 +248,12 @@ export function installDemo() {
       },
       avatar: async () => null,
     },
+    emoji: {
+      list: () => ok([]),
+      add: unavailable,
+      remove: unavailable,
+      image: async () => null,
+    },
     notify: { show: async () => false, onClick: subscribe },
     schedule: {
       list: () => ok([]),

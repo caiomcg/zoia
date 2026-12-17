@@ -113,6 +113,7 @@ export function toChatEvent(event: string, data: string): ChatEvent | null {
     };
   }
   if (event === 'schedule') return { type: 'schedule' };
+  if (event === 'emoji') return { type: 'emoji' };
   if (event === 'event_starting' && payload.event && typeof payload.event === 'object') {
     return {
       type: 'event_starting',

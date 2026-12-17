@@ -140,6 +140,19 @@ describe('parseInline', () => {
     ]);
     assert.deepEqual(parseInline('x@ana_paula', [ana]), [text('x@ana_paula')]);
   });
+
+  test('a :name: is read whole, so its underscores never turn into italics', () => {
+    const parrot = { kind: 'emoji', name: 'party_parrot', text: ':party_parrot:' } as const;
+    assert.deepEqual(parseInline('oi :party_parrot: _ok_'), [
+      text('oi '),
+      parrot,
+      text(' '),
+      { kind: 'italic', children: [text('ok')] },
+    ]);
+    assert.deepEqual(parseInline('**:party_parrot:**'), [{ kind: 'bold', children: [parrot] }]);
+    assert.deepEqual(parseInline('às 10:30:00'), [text('às 10:30:00')]);
+    assert.deepEqual(parseInline('`:parrot:`'), [{ kind: 'code', text: ':parrot:' }]);
+  });
 });
 
 describe('parseMessage', () => {

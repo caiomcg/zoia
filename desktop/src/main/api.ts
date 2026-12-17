@@ -44,6 +44,7 @@ import type {
   Presence,
   PresenceState,
   GifResult,
+  CustomEmoji,
 } from '../shared/ipc';
 import { getServerUrl } from './config';
 
@@ -602,6 +603,50 @@ export function chatGifs(query: string, page: number) {
   const params = new URLSearchParams({ page: String(page) });
   if (query) params.set('q', query.slice(0, 100));
   return attempt(call<{ gifs: GifResult[]; more: boolean }>(`/api/gifs?${params}`));
+}
+
+// ---- this server's own emoji (ADR 0057) -----------------------------------
+
+const EMOJI_NAME = /^[a-z0-9][a-z0-9_-]{1,31}$/;
+const EMOJI_VERSION = /^[0-9a-f]{16}$/;
+
+export function emojiList() {
+  return attempt(call<{ emoji: CustomEmoji[] }>('/api/emoji').then((r) => r.emoji));
+}
+
+export function emojiAdd(name: string, bytes: Uint8Array) {
+  if (!EMOJI_NAME.test(name)) return Promise.resolve({ ok: false as const, error: 'invalid_name' });
+  return attempt(
+    call<{ emoji: CustomEmoji }>(`/api/emoji/${name}`, {
+      method: 'PUT',
+      body: Buffer.from(bytes),
+      headers: { 'content-type': 'application/octet-stream' },
+    }).then((r) => r.emoji),
+  );
+}
+
+export function emojiRemove(name: string) {
+  if (!EMOJI_NAME.test(name)) return Promise.resolve({ ok: false as const, error: 'not_found' });
+  return attempt(call<{ ok: boolean }>(`/api/emoji/${name}`, { method: 'DELETE' }).then(() => {}));
+}
+
+/**
+ * An emoji's picture as a data: URL, or null when it is gone: fetched here,
+ * with the session, as a profile picture is, for the page's CSP allows data:.
+ */
+export async function emojiImage(name: string, version: string): Promise<string | null> {
+  if (!EMOJI_NAME.test(name) || !EMOJI_VERSION.test(version)) return null;
+  const base = getServerUrl();
+  if (!base) throw new NoServerError();
+  const res = await net.fetch(`${base}/api/emoji/${name}?v=${version}`, {
+    credentials: 'include',
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new ApiError(res.status, null);
+  const type = res.headers.get('content-type') ?? '';
+  if (!/^image\/(webp|png|jpeg|gif)$/.test(type)) return null;
+  const bytes = Buffer.from(await res.arrayBuffer());
+  return `data:${type};base64,${bytes.toString('base64')}`;
 }
 
 export function chatCommands(chatId: string) {

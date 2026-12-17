@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type ClipboardEvent,
+  type CSSProperties,
   type DragEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -35,7 +36,8 @@ import {
 } from '../chat/mentions';
 import { applyCommand, commandQuery, matchCommands } from '../chat/commands';
 import { composerHighlights, splitHighlights } from '../chat/highlight';
-import { insertText, pushRecent } from '../chat/emoji';
+import { QUICK_REACTIONS, insertText, pushRecent } from '../chat/emoji';
+import { EmojiText } from '../chat/useCustomEmoji';
 import Avatar from './Avatar';
 import EmojiPicker from './EmojiPicker';
 import GifPicker from './GifPicker';
@@ -52,7 +54,7 @@ import { useLanguage, useT } from '../i18n';
 /** Must match MESSAGE_MAX in server/src/messages.js. */
 const MESSAGE_MAX = 4000;
 
-/** The emoji you put in messages last; a convenience, kept per machine. */
+/** The emoji you put in messages or reacted with last; a convenience, kept per machine. */
 const RECENT_EMOJI_KEY = 'zoia.chat.recentEmoji';
 
 function readRecentEmoji(): string[] {
@@ -80,9 +82,6 @@ const STICK_PX = 80;
 
 /** Scrolled back more than this many screens, a button offers the way back down. */
 const JUMP_SCREENS = 1.5;
-
-/** Offered by a message's react button; anyone may also add to one already there. */
-const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🎉', '🔥', '👀'];
 
 /** How long a failed reaction says so. */
 const REACT_ERROR_MS = 4_000;
@@ -375,25 +374,33 @@ export default function ChatView({
     setPicking(false);
   }
 
-  /** Puts an emoji where the caret is, replacing any selection, and remembers it. */
-  function addEmoji(emoji: string) {
-    const box = textRef.current;
-    const next = insertText(
-      draft,
-      emoji,
-      box?.selectionStart ?? draft.length,
-      box?.selectionEnd ?? draft.length,
-      MESSAGE_MAX,
-    );
-    if (!next) return;
-    setDraft(next.text);
+  /** Puts an emoji first among the recent ones, here and for next time. */
+  function rememberEmoji(emoji: string) {
     const recent = pushRecent(recentEmoji, emoji);
     setRecentEmoji(recent);
     try {
       localStorage.setItem(RECENT_EMOJI_KEY, JSON.stringify(recent));
     } catch {
-      // Remembering is a convenience; the emoji is in the message all the same.
+      // Remembering is a convenience; the emoji was used all the same.
     }
+  }
+
+  /** Puts an emoji where the caret is, replacing any selection, and remembers it. */
+  function addEmoji(emoji: string) {
+    const box = textRef.current;
+    const start = box?.selectionStart ?? draft.length;
+    // A :name: right after a word would read as part of it, and stay text.
+    const spaced = emoji.startsWith(':') && /[\p{L}\p{N}:]/u.test(draft[start - 1] ?? '');
+    const next = insertText(
+      draft,
+      spaced ? ` ${emoji}` : emoji,
+      start,
+      box?.selectionEnd ?? draft.length,
+      MESSAGE_MAX,
+    );
+    if (!next) return;
+    setDraft(next.text);
+    rememberEmoji(emoji);
     requestAnimationFrame(() => {
       box?.focus();
       box?.setSelectionRange(next.caret, next.caret);
@@ -742,6 +749,9 @@ export default function ChatView({
                     onReact={
                       chat.available && me ? (emoji, on) => void react(m, emoji, on) : undefined
                     }
+                    recentEmoji={recentEmoji}
+                    onRememberEmoji={rememberEmoji}
+                    canModerate={canModerate}
                     nameOf={nameOf}
                     onDelete={
                       chat.available && (m.authorId === me || canModerate)
@@ -910,6 +920,8 @@ export default function ChatView({
               }}
               onClose={() => setPicking(false)}
               toggle={emojiButtonRef}
+              me={me}
+              canModerate={canModerate}
             />
           )}
           {formatting && (
@@ -1209,6 +1221,9 @@ function MessageRow({
   onView,
   onReply,
   onReact,
+  recentEmoji,
+  onRememberEmoji,
+  canModerate,
   nameOf,
   onDelete,
   editedAt,
@@ -1239,6 +1254,11 @@ function MessageRow({
   onReply?: () => void;
   /** Adds your emoji, or takes it back with `on` false; absent while chat is down. */
   onReact?: (emoji: string, on: boolean) => void;
+  /** The emoji used last, offered first in the full picker. */
+  recentEmoji: readonly string[];
+  onRememberEmoji: (emoji: string) => void;
+  /** An admin, who may remove anyone's custom emoji from the picker. */
+  canModerate: boolean;
   /** Who an account is, for saying who reacted. */
   nameOf: (id: string) => string;
   /** Yours, or anyone's for an admin; absent otherwise. */
@@ -1264,6 +1284,9 @@ function MessageRow({
   const name = author?.name ?? t('chat.someone');
   const image = useAccountAvatar(message.authorId, author?.avatar);
   const [picking, setPicking] = useState(false);
+  // Every emoji, opened from the quick ones, where the react button is.
+  const [fullAt, setFullAt] = useState<DOMRect | null>(null);
+  const reactButtonRef = useRef<HTMLButtonElement>(null);
   // Right-clicked, where, and the link under the pointer if there was one.
   const [menu, setMenu] = useState<{ x: number; y: number; link: string | null } | null>(null);
   const actionsRef = useRef<HTMLSpanElement>(null);
@@ -1330,12 +1353,29 @@ function MessageRow({
                     </button>
                   );
                 })}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="chat-react-more"
+                  aria-label={t('emoji.allReactions')}
+                  title={t('emoji.allReactions')}
+                  onClick={() => {
+                    setPicking(false);
+                    setFullAt(reactButtonRef.current?.getBoundingClientRect() ?? null);
+                  }}
+                >
+                  +
+                </button>
               </span>
             )}
             {onReact && (
               <button
                 type="button"
-                onClick={() => setPicking((p) => !p)}
+                ref={reactButtonRef}
+                onClick={() => {
+                  setFullAt(null);
+                  setPicking((p) => !p);
+                }}
                 aria-label={t('chat.react')}
                 aria-expanded={picking}
                 title={t('chat.react')}
@@ -1451,6 +1491,27 @@ function MessageRow({
               onOpen={onThread}
             />
           )}
+          {fullAt &&
+            onReact &&
+            createPortal(
+              <EmojiPicker
+                className="floating"
+                style={floatingPickerStyle(fullAt)}
+                recent={recentEmoji}
+                keepFocus={false}
+                me={me}
+                canModerate={canModerate}
+                toggle={reactButtonRef}
+                onClose={() => setFullAt(null)}
+                onPick={(emoji) => {
+                  setFullAt(null);
+                  onRememberEmoji(emoji);
+                  const on = reactions.some((r) => r.emoji === emoji && mineOn(r));
+                  onReact(emoji, !on);
+                }}
+              />,
+              document.body,
+            )}
           {reactions.length > 0 && (
             <div className="chat-reactions">
               {reactions.map((r) => {
@@ -1866,7 +1927,9 @@ function ReactionChip({
         onFocus={(event) => show(event.currentTarget)}
         onBlur={() => setAt(null)}
       >
-        <span className="chat-reaction-emoji">{reaction.emoji}</span>
+        <span className="chat-reaction-emoji">
+          <EmojiText emoji={reaction.emoji} />
+        </span>
         <span className="chat-reaction-count">{reaction.accountIds.length}</span>
       </button>
       {at &&
@@ -1880,7 +1943,7 @@ function ReactionChip({
             }}
           >
             <span className="chat-reaction-card-emoji" aria-hidden="true">
-              {reaction.emoji}
+              <EmojiText emoji={reaction.emoji} />
             </span>
             <span className="chat-reaction-card-names">{list}</span>
           </div>,
@@ -1888,6 +1951,28 @@ function ReactionChip({
         )}
     </>
   );
+}
+
+/** How big the full picker is, to keep it on screen; must match .chat-emoji-picker. */
+const PICKER_WIDTH = 352;
+const PICKER_HEIGHT = 380;
+
+/**
+ * Where the full picker goes for a message's react button at `at`: above it
+ * when there is room, below otherwise, its right edge at the button's, and
+ * inside the window either way.
+ */
+function floatingPickerStyle(at: DOMRect): CSSProperties {
+  const margin = 8;
+  const left = Math.min(
+    Math.max(margin, at.right - PICKER_WIDTH),
+    window.innerWidth - PICKER_WIDTH - margin,
+  );
+  const above = at.top - PICKER_HEIGHT - margin >= margin;
+  const top = above
+    ? at.top - PICKER_HEIGHT - margin
+    : Math.min(at.bottom + margin, window.innerHeight - PICKER_HEIGHT - margin);
+  return { left, top: Math.max(margin, top) };
 }
 
 /** A smiling face: react to this. */

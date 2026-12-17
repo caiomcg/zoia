@@ -5,19 +5,20 @@
  *
  * Inline: **bold**, *italic* or _italic_, __underline__, ~~strikethrough~~,
  * ||spoiler||, `code`, [a masked link](https://…), bare web addresses and
- * @mentions; they nest, as in ***bold italic*** or __*underlined italic*__.
+ * @mentions, and this server's own :emoji: (ADR 0057); they nest, as in ***bold italic*** or __*underlined italic*__.
  * Blocks, each at the start of a line: # ## ### headings, -# small text,
  * > a quoted line, >>> quoting the rest of the message, - or * or 1. list
  * items (indented to nest), and ```code blocks```. A backslash before any
  * punctuation keeps it as written: \*not italic\*.
  *
- * Addresses, mentions and code are read before formatting, so the
+ * Addresses, mentions, :emoji: and code are read before formatting, so the
  * underscores of an address or a name never turn into italics.
  */
 
 import type { ChatMention } from '../../shared/ipc';
 // With its extension, so the tests can load it without a bundler.
 import { linkAt } from './links.ts';
+import { customAt } from './custom-emoji.ts';
 
 export type Styled = 'bold' | 'italic' | 'underline' | 'strike' | 'spoiler';
 
@@ -26,7 +27,9 @@ export type Inline =
   | { kind: Styled; children: Inline[] }
   | { kind: 'code'; text: string }
   | { kind: 'link'; href: string; children: Inline[] }
-  | { kind: 'mention'; text: string; mention: ChatMention };
+  | { kind: 'mention'; text: string; mention: ChatMention }
+  /** A :name: that may be one of this server's emoji; shown as written if it is not. */
+  | { kind: 'emoji'; name: string; text: string };
 
 export interface ListItem {
   children: Inline[];
@@ -113,6 +116,7 @@ function atomEnd(ctx: Context, at: number, start: number, end: number): number |
   const c = text[at];
   if (c === '\\' && at + 1 < end && ESCAPABLE.test(text[at + 1]!)) return at + 2;
   if (c === '`') return codeAt(text, at, end)?.end ?? null;
+  if (c === ':') return customAt(text, at, end);
   if (c === '@') {
     const m = mentionAt(ctx, at, start, end);
     return m ? at + 1 + m.name.length : null;
@@ -239,6 +243,15 @@ function inline(ctx: Context, start: number, end: number, links = true): Inline[
         flush();
         out.push({ kind: 'mention', text: `@${mention.name}`, mention });
         i += mention.name.length + 1;
+        continue;
+      }
+    }
+    if (c === ':') {
+      const close = customAt(text, i, end);
+      if (close !== null) {
+        flush();
+        out.push({ kind: 'emoji', name: text.slice(i + 1, close - 1), text: text.slice(i, close) });
+        i = close;
         continue;
       }
     }

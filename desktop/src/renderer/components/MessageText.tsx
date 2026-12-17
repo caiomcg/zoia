@@ -8,6 +8,7 @@ import {
   type ListBlock,
 } from '../chat/format';
 import { useT } from '../i18n';
+import { CustomEmojiImage } from '../chat/useCustomEmoji';
 
 /** Hidden until clicked, as a spoiler in Discord; clicked again, it stays shown. */
 function Spoiler({ children, still }: { children: ReactNode; still?: boolean }) {
@@ -80,6 +81,8 @@ function renderInline(nodes: Inline[], options: InlineOptions): ReactNode {
             {node.text}
           </span>
         );
+      case 'emoji':
+        return <CustomEmojiImage key={index} name={node.name} />;
       case 'link':
         if (options.still)
           return <Fragment key={index}>{renderInline(node.children, options)}</Fragment>;

@@ -108,6 +108,20 @@ export interface GifResult {
   height: number;
 }
 
+/** One of this server's own emoji (ADR 0057), typed as :name:. */
+export interface CustomEmoji {
+  name: string;
+  type: string;
+  /** Changes with the picture; it is fetched once per version. */
+  version: string;
+  /** Who added it, who may remove it besides an admin; null once their account is gone. */
+  createdBy: string | null;
+  createdAt: string;
+}
+
+/** The most one custom emoji's picture may be; must match EMOJI_MAX_BYTES on the server. */
+export const CUSTOM_EMOJI_MAX_BYTES = 256 * 1024;
+
 export type ActionOutcome<T = undefined> = { ok: true; value: T } | { ok: false; error: string };
 
 /** An addon's bot (ADR 0041), as an admin sees it to give it a picture. */
@@ -515,6 +529,8 @@ export type ChatEvent =
   | { type: 'thread'; chatId: string; rootId: string; thread: ThreadSummary | null }
   /** The scheduled events changed (ADR 0050). */
   | { type: 'schedule' }
+  /** This server's own emoji changed (ADR 0057). */
+  | { type: 'emoji' }
   /** An event you said you would come to has started. */
   | { type: 'event_starting'; event: ScheduledEvent }
   /** The stream itself: connected, or lost and retrying. */
@@ -814,6 +830,10 @@ export const IPC = {
   chatCommands: 'zoia:chat:commands',
   chatDirect: 'zoia:chat:direct',
   chatTyping: 'zoia:chat:typing',
+  emojiList: 'zoia:emoji:list',
+  emojiAdd: 'zoia:emoji:add',
+  emojiRemove: 'zoia:emoji:remove',
+  emojiImage: 'zoia:emoji:image',
   schedule: 'zoia:schedule',
   notifyShow: 'zoia:notify:show',
   notifyClick: 'zoia:notify:click',
