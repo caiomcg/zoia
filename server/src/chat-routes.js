@@ -27,6 +27,7 @@ import {
 } from './messages.js';
 import { MEDIA_MAX_BYTES, cleanFileName } from './chat-media.js';
 import { isDirectId, isMember, peerOf } from './direct-chats.js';
+import { customReactionName } from './custom-emoji.js';
 
 const PAGE_DEFAULT = 50;
 const PAGE_MAX = 100;
@@ -112,6 +113,8 @@ export function chatRoutes({
   hub = createChatHub(),
   onMessage = null,
   commandsIn = null,
+  // This server's own emoji (ADR 0057), which may be reactions too.
+  customEmoji = null,
   heartbeatMs = HEARTBEAT_MS,
   sendLimit = { windowMs: 10_000, limit: 20 },
   reactLimit = { windowMs: 10_000, limit: 30 },
@@ -689,8 +692,12 @@ export function chatRoutes({
     if (!chat) return;
     const current = store(res);
     if (!current) return;
-    const emoji = cleanEmoji(req.params.emoji);
+    // A Unicode emoji, or one of this server's own as :name:. One that is
+    // gone may still be taken off, never put on.
+    const custom = customReactionName(req.params.emoji);
+    const emoji = custom ? req.params.emoji : cleanEmoji(req.params.emoji);
     if (!emoji) return refuse(res, 'invalid_reaction');
+    if (custom && on && !(await customEmoji?.has(custom))) return refuse(res, 'invalid_reaction');
     const message = await current.get({ chatId: chat.id, id: req.params.messageId });
     if (!message) return refuse(res, 'not_found');
 
