@@ -34,6 +34,7 @@ describe('toChatEvent', () => {
       { type: 'read', chatId: 'c', accountId: 'a', messageId: 'm', reader: null },
     );
     assert.deepEqual(toChatEvent('chats', '{}'), { type: 'chats' });
+    assert.deepEqual(toChatEvent('emoji', '{}'), { type: 'emoji' });
     assert.deepEqual(toChatEvent('deleted', '{"chatId":"c1","messageId":"m1"}'), {
       type: 'deleted',
       chatId: 'c1',

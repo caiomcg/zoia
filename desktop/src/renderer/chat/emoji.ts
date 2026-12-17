@@ -1,58 +1,57 @@
 /**
- * The emoji offered beside the message box, by kind, and the ones you used
- * last. Every other emoji is in the system's own picker, a click away.
+ * The emoji offered in the picker, beside the message box and on a message's
+ * react button alike: every emoji Unicode has, by its groups and searchable
+ * by name, the ones you used last, and this server's own (ADR 0057).
  */
 
-export type EmojiGroup = 'smileys' | 'gestures' | 'hearts' | 'fun' | 'food' | 'nature' | 'things';
+// With their extensions, so the tests can load them without a bundler.
+import { EMOJI_DATA, type EmojiGroup } from './emoji-data.ts';
 
-const list = (s: string) => s.split(' ');
+export type { EmojiGroup };
 
-export const EMOJI_GROUPS: ReadonlyArray<{ id: EmojiGroup; emoji: readonly string[] }> = [
-  {
-    id: 'smileys',
-    emoji: list(
-      '😀 😃 😄 😁 😆 😅 😂 🤣 😊 🙂 🙃 😉 😍 🥰 😘 😋 😛 😜 🤪 😎 🤩 🥳 ' +
-        '🤔 🤨 😐 😑 😶 🙄 😏 😬 😴 🤤 😪 😮 😯 😲 😳 🥺 😢 😭 😤 😠 😡 🤬 ' +
-        '🤯 😱 😨 😰 🤗 🤭 🫡 🤫 🤐 🥴 😵 🤢 🤮 🤧 😷 🤒 🤠 🤓 🧐 😈 💀 👻 🤡 💩 🤖',
-    ),
-  },
-  {
-    id: 'gestures',
-    emoji: list(
-      '👍 👎 👌 🤌 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👋 🤚 ✋ 🖐️ 👏 🙌 🫶 👐 🤲 🙏 🤝 💪 ✍️ 👀 🧠 🫠',
-    ),
-  },
-  {
-    id: 'hearts',
-    emoji: list(
-      '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❣️ 💕 💞 💓 💗 💖 💘 💝 💯 💢 💥 💫 💦 💤 ✨ 🔥 ⭐ 🌟',
-    ),
-  },
-  {
-    id: 'fun',
-    emoji: list(
-      '🎉 🎊 🎈 🎁 🏆 🥇 🎮 🕹️ 👾 🎲 🧩 ♟️ 🎯 ⚽ 🏀 🏐 🎾 🎬 📺 🍿 🎵 🎶 🎧 🎤 🎸 🥁 📢 🚀',
-    ),
-  },
-  {
-    id: 'food',
-    emoji: list(
-      '🍕 🍔 🍟 🌭 🌮 🌯 🍣 🍜 🍝 🥗 🍩 🍪 🎂 🍰 🍫 🍿 🍎 🍓 🍉 🍌 ☕ 🍵 🧃 🥤 🍺 🍻 🍷 🥂',
-    ),
-  },
-  {
-    id: 'nature',
-    emoji: list(
-      '🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🦄 🐝 🦋 🐢 🐍 🐙 🌸 🌻 🌈 ☀️ 🌙 ⚡ ❄️ 🌊',
-    ),
-  },
-  {
-    id: 'things',
-    emoji: list(
-      '💻 🖥️ ⌨️ 🖱️ 📱 📷 🎥 💡 🔧 🛠️ ⚙️ 🔒 🔑 📌 📎 ✏️ 📝 📚 📅 ⏰ ⌛ 💰 🛒 🚗 ✈️ 🏠 🌎 ✅ ❌ ⚠️ ❓ ❗',
-    ),
-  },
-];
+export interface EmojiEntry {
+  emoji: string;
+  /** Unicode's English name, lower case, which search reads. */
+  name: string;
+}
+
+export const EMOJI_GROUPS: ReadonlyArray<{ id: EmojiGroup; emoji: readonly EmojiEntry[] }> =
+  EMOJI_DATA.map(({ id, lines }) => ({
+    id,
+    emoji: lines.split('\n').map((line) => {
+      const space = line.indexOf(' ');
+      return { emoji: line.slice(0, space), name: line.slice(space + 1) };
+    }),
+  }));
+
+const ALL: readonly EmojiEntry[] = EMOJI_GROUPS.flatMap((g) => g.emoji);
+
+/**
+ * Offered first on a message's react button; the rest are a click away.
+ * Every one is in EMOJI_GROUPS.
+ */
+export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🎉', '🔥', '👀'];
+
+/** How many search results are shown at once. */
+export const SEARCH_MAX = 120;
+
+/**
+ * Emoji whose name has every word of `query` starting one of its words:
+ * "hea" finds every heart, "red hea" the red one. Names that start with the
+ * query come first.
+ */
+export function searchEmoji(query: string, max = SEARCH_MAX): EmojiEntry[] {
+  const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const found: EmojiEntry[] = [];
+  const later: EmojiEntry[] = [];
+  for (const entry of ALL) {
+    const parts = entry.name.split(/[\s:,-]+/);
+    if (!words.every((w) => parts.some((p) => p.startsWith(w)))) continue;
+    (entry.name.startsWith(words[0]!) ? found : later).push(entry);
+  }
+  return [...found, ...later].slice(0, max);
+}
 
 /** How many recently used emoji are kept. */
 export const RECENT_MAX = 16;
