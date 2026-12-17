@@ -648,6 +648,8 @@ export const pt: Messages = {
   'auth.password': 'Senha',
   'auth.newPassword': 'Senha nova',
   'auth.confirmPassword': 'Confirme a senha',
+  'auth.showPassword': 'Mostrar senha',
+  'auth.hidePassword': 'Ocultar senha',
   'auth.rule.length': 'Pelo menos {min} caracteres',
   'auth.rule.upper': 'Uma letra maiúscula',
   'auth.rule.lower': 'Uma letra minúscula',

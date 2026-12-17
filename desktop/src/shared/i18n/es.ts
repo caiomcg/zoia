@@ -650,6 +650,8 @@ export const es: Messages = {
   'auth.password': 'Contraseña',
   'auth.newPassword': 'Contraseña nueva',
   'auth.confirmPassword': 'Confirma la contraseña',
+  'auth.showPassword': 'Mostrar contraseña',
+  'auth.hidePassword': 'Ocultar contraseña',
   'auth.rule.length': 'Al menos {min} caracteres',
   'auth.rule.upper': 'Una letra mayúscula',
   'auth.rule.lower': 'Una letra minúscula',

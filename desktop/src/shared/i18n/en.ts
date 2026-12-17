@@ -656,6 +656,8 @@ export const en = {
   'auth.password': 'Password',
   'auth.newPassword': 'New password',
   'auth.confirmPassword': 'Confirm password',
+  'auth.showPassword': 'Show password',
+  'auth.hidePassword': 'Hide password',
   'auth.rule.length': 'At least {min} characters',
   'auth.rule.upper': 'An uppercase letter',
   'auth.rule.lower': 'A lowercase letter',
