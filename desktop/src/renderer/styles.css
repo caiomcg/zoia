@@ -4793,6 +4793,47 @@ button.danger:active:not(:disabled),
   font-size: 12px;
 }
 
+/* A password input with its reveal eye inside (PasswordField.tsx). The input
+   keeps room on its right for the eye, so a long password scrolls under that
+   padding and never runs beneath the icon. */
+.password-field {
+  position: relative;
+}
+
+.password-field > input {
+  padding-right: 38px;
+}
+
+.password-field .password-reveal {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: none;
+  border-radius: 6px;
+  transform: translateY(-50%);
+}
+
+.password-field .password-reveal:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.password-field .password-reveal:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.password-field .password-reveal:disabled {
+  cursor: default;
+}
+
 .waiting-spinner {
   margin: 22px auto 8px;
 }
