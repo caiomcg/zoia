@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { AuthOutcome, PairingStatus } from '../../shared/ipc';
 import { isStrongPassword } from '../../shared/password';
 import PasswordRules from './PasswordRules';
+import PasswordField from './PasswordField';
 import BirthdayField, { type BirthdayDraft } from './BirthdayField';
 import { isRealBirthday } from '../schedule/birthday';
 import { authError } from '../account-errors';
@@ -158,9 +159,8 @@ export default function AuthScreen({
         <label htmlFor="auth-password">
           {mode === 'code' ? t('auth.newPassword') : t('auth.password')}
         </label>
-        <input
+        <PasswordField
           id="auth-password"
-          type="password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           disabled={busy}
@@ -172,9 +172,8 @@ export default function AuthScreen({
         {mode !== 'signIn' && (
           <>
             <label htmlFor="auth-confirm">{t('auth.confirmPassword')}</label>
-            <input
+            <PasswordField
               id="auth-confirm"
-              type="password"
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
               disabled={busy}
