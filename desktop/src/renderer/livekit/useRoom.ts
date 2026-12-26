@@ -672,6 +672,9 @@ export function useRoom() {
   // The process whose sound the first screen sends, on this hook's own path.
   const mainProcessRef = useRef<number | null>(null);
   const [nativeLive, setNativeLive] = useState(false);
+  // What the first screen shows, as viewers are told it: a title that moves
+  // on or a window it was handed over to included.
+  const [mainLabel, setMainLabel] = useState<SourceLabel | null>(null);
   // What the live share was started on, kept while it restarts on a new window.
   const onGpuRef = useRef(false);
 
@@ -1201,6 +1204,7 @@ export function useRoom() {
     // A camera or a second screen left running is what the broadcast is now,
     // and an older viewer only knows that from the label.
     labelsRef.current.main = null;
+    setMainLabel(null);
     await writeRoomLabels().catch(() => {});
     // Clear the identity before stopping the MediaStreamTrack. `stop()` can
     // synchronously emit `ended`; clearing first prevents an explicit Stop or
@@ -1526,6 +1530,7 @@ export function useRoom() {
         const room = roomRef.current;
         if (!room) throw new Error(tNow('room.notConnected'));
         labelsRef.current.main = { sourceName: source.name, sourceKind: source.kind };
+        setMainLabel(labelsRef.current.main);
         await writeRoomLabels();
 
         await room.localParticipant.publishTrack(track, {
@@ -1596,6 +1601,7 @@ export function useRoom() {
               if (!title || title === label || localTrackRef.current !== track) return;
               label = title;
               labelsRef.current.main = { sourceName: title, sourceKind: source.kind };
+              setMainLabel(labelsRef.current.main);
               await writeRoomLabels().catch(() => {});
             });
           }, 3000);
@@ -1715,6 +1721,7 @@ export function useRoom() {
         if (native) await native.stop();
         screenActiveRef.current = false;
         labelsRef.current.main = null;
+        setMainLabel(null);
         await writeRoomLabels().catch(() => {});
         if (!keepStage) await releaseStage();
         setBroadcastState('idle');
@@ -1861,6 +1868,8 @@ export function useRoom() {
     }, []),
     /** The first screen is encoded by NVENC or AMF, on this hook's own path. */
     nativeLive,
+    /** What the first screen shows; null on the ffmpeg path, which App starts. */
+    mainLabel,
     /** The second screen, shared beside the first (ADR 0058). */
     second,
     /** Shares this as the second screen, or switches it to this. */

@@ -3720,6 +3720,12 @@ button.danger {
   font-size: 13px;
 }
 
+.live-card-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .live-card-source {
   min-width: 0;
   overflow: hidden;
