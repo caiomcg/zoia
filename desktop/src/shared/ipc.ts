@@ -681,6 +681,14 @@ export const QUALITY_PRESETS: QualityPreset[] = [
 export const DEFAULT_PRESET_ID = '1080p60';
 
 /**
+ * Which of the two screens one person may share at once a capture belongs to
+ * (ADR 0058). Must stay the indices the native addon's captures have.
+ */
+export const MAIN_SHARE = 0;
+export const SECOND_SHARE = 1;
+export type ShareSlot = typeof MAIN_SHARE | typeof SECOND_SHARE;
+
+/**
  * Where a hardware-encoded broadcast is published, and permission to do it.
  * Only ever held in the main process: the token is a credential to publish
  * into the room, and the renderer has no use for one.
@@ -701,9 +709,6 @@ export interface EncoderStatus {
   height: number;
   error: string | null;
 }
-
-/** Which encoding path a broadcast uses. */
-export type BroadcastMode = 'gpu' | 'window';
 
 export interface GpuStatus {
   /** False only when no hardware adapter was found at all. */

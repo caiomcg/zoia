@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { LocalVideoTrack } from 'livekit-client';
-import type { SendAudio } from '../livekit/useRoom';
+import type { SendAudio } from '../livekit/screen-publish';
 import { useShownTrack } from '../livekit/useShownTrack';
 import Avatar from './Avatar';
 import { useT } from '../i18n';
@@ -103,6 +103,7 @@ export function IconFullscreen({ active }: { active: boolean }) {
 export default function Player({
   name,
   identity,
+  source,
   showPreview,
   onTogglePreview,
   localTrack,
@@ -118,6 +119,8 @@ export default function Player({
   name: string;
   /** Yours, for your profile picture on the tile. */
   identity?: string;
+  /** What this is showing, said on the tile when you share two screens. */
+  source?: string | null;
   /**
    * Whether you see your own picture. Off by default: you know what you are
    * sharing, and decoding it back costs your machine for nothing.
@@ -239,6 +242,7 @@ export default function Player({
           <span className="remote-tile-label">
             <span className="remote-tile-name">{name}</span>
             <small className="stream-source">
+              {source && `${source} · `}
               {!sendAudio
                 ? t('player.withoutAudio')
                 : silent

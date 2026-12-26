@@ -13,6 +13,7 @@ import type {
   UpdaterCheckResult,
   ReleaseInfo,
   ChatEvent,
+  ShareSlot,
 } from '../shared/ipc';
 import type { ZoiaBridge } from './index.d';
 import type { ShortcutEvent } from '../shared/shortcuts';
@@ -20,13 +21,13 @@ import type { ShortcutEvent } from '../shared/shortcuts';
 // The native video frame channel. contextBridge cannot carry a MessagePort,
 // so it is handed to the page with window.postMessage, which can; the page
 // passes it straight on to its transform worker (livekit/native-video.ts).
-ipcRenderer.on(IPC.nativeVideoPort, (event) => {
+ipcRenderer.on(IPC.nativeVideoPort, (event, slot: ShareSlot) => {
   // The preload is typed without the DOM, but runs with the page's window.
   (
     globalThis as unknown as {
       postMessage(message: unknown, targetOrigin: string, transfer: unknown[]): void;
     }
-  ).postMessage({ type: 'zoia:native-video-port' }, '*', event.ports);
+  ).postMessage({ type: 'zoia:native-video-port', slot }, '*', event.ports);
 });
 
 const bridge: ZoiaBridge = {
@@ -135,13 +136,16 @@ const bridge: ZoiaBridge = {
     },
   },
   nativeVideo: {
-    start: (options) => ipcRenderer.invoke(IPC.nativeVideoStart, options),
-    stop: () => ipcRenderer.invoke(IPC.nativeVideoStop),
-    requestKeyframe: () => ipcRenderer.invoke(IPC.nativeVideoKeyframe),
-    setBitrate: (bitsPerSecond) => ipcRenderer.invoke(IPC.nativeVideoBitrate, bitsPerSecond),
-    stats: () => ipcRenderer.invoke(IPC.nativeVideoStats),
-    onError: (cb) => {
-      const listener = (_e: Electron.IpcRendererEvent, message: string) => cb(message);
+    start: (slot, options) => ipcRenderer.invoke(IPC.nativeVideoStart, slot, options),
+    stop: (slot) => ipcRenderer.invoke(IPC.nativeVideoStop, slot),
+    requestKeyframe: (slot) => ipcRenderer.invoke(IPC.nativeVideoKeyframe, slot),
+    setBitrate: (slot, bitsPerSecond) =>
+      ipcRenderer.invoke(IPC.nativeVideoBitrate, slot, bitsPerSecond),
+    stats: (slot) => ipcRenderer.invoke(IPC.nativeVideoStats, slot),
+    onError: (slot, cb) => {
+      const listener = (_e: Electron.IpcRendererEvent, from: ShareSlot, message: string) => {
+        if (from === slot) cb(message);
+      };
       ipcRenderer.on(IPC.nativeVideoError, listener);
       return () => ipcRenderer.removeListener(IPC.nativeVideoError, listener);
     },
@@ -247,10 +251,12 @@ const bridge: ZoiaBridge = {
     open: () => ipcRenderer.invoke(IPC.devToolsOpen),
   },
   audio: {
-    start: (processId) => ipcRenderer.invoke(IPC.audioStart, processId),
-    stop: () => ipcRenderer.invoke(IPC.audioStop),
-    onChunk: (cb) => {
-      const listener = (_event: Electron.IpcRendererEvent, chunk: Uint8Array) => cb(chunk);
+    start: (slot, processId) => ipcRenderer.invoke(IPC.audioStart, slot, processId),
+    stop: (slot) => ipcRenderer.invoke(IPC.audioStop, slot),
+    onChunk: (slot, cb) => {
+      const listener = (_e: Electron.IpcRendererEvent, from: ShareSlot, chunk: Uint8Array) => {
+        if (from === slot) cb(chunk);
+      };
       ipcRenderer.on(IPC.audioChunk, listener);
       return () => ipcRenderer.removeListener(IPC.audioChunk, listener);
     },

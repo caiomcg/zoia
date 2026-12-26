@@ -17,8 +17,9 @@
  */
 
 import { captureBorderEnabled } from '../capture-border';
-import type { NativeVideoStats } from '../../shared/ipc';
+import type { NativeVideoStats, ShareSlot } from '../../shared/ipc';
 import { createSenderAdaptation, limitsFor } from './adaptive-bitrate';
+import { isSending, setUplinkUser, uplinkShare } from './uplink-share';
 
 interface TrackGenerator extends MediaStreamTrack {
   writable: WritableStream<VideoFrame>;
@@ -60,6 +61,8 @@ export interface NativeVideo {
 }
 
 export function createNativeVideo(
+  /** Which of the two screens this is: each has a capture of its own (ADR 0058). */
+  slot: ShareSlot,
   /** A window by its handle, or a whole screen by its display id. */
   target: { hwnd: number } | { displayId: string },
   quality: { maxFramerate: number; maxBitrate: number; width: number; height: number },
@@ -96,7 +99,7 @@ export function createNativeVideo(
       if (stopped || (previewWriter.desiredSize ?? 1) <= 0) frame.close();
       else previewWriter.write(frame).catch(() => frame.close());
     } else if (message.type === 'keyframe') {
-      void window.zoia.nativeVideo.requestKeyframe();
+      void window.zoia.nativeVideo.requestKeyframe(slot);
     } else if (message.type === 'reset') {
       queueResets += 1;
       framesDiscarded += (event.data as { frames: number }).frames;
@@ -124,13 +127,14 @@ export function createNativeVideo(
     writer.write(placeholder).catch(() => placeholder.close());
   };
   const onPort = (event: MessageEvent) => {
-    const data = event.data as { type?: string } | null;
+    const data = event.data as { type?: string; slot?: ShareSlot } | null;
     if (event.source !== window || data?.type !== 'zoia:native-video-port') return;
+    if (data.slot !== slot) return;
     const [port] = event.ports;
     if (port) worker.postMessage({ type: 'port' }, [port]);
   };
   window.addEventListener('message', onPort);
-  const offError = window.zoia.nativeVideo.onError((message) => {
+  const offError = window.zoia.nativeVideo.onError(slot, (message) => {
     if (!stopped) onError(message);
   });
 
@@ -151,14 +155,13 @@ export function createNativeVideo(
   const startAdapting = () => {
     const controller = createSenderAdaptation(limitsFor(quality.maxBitrate), performance.now());
     let busy = false;
+    setUplinkUser(slot, { max: quality.maxBitrate, active: () => isSending(sender ?? undefined) });
     adaptTimer = setInterval(() => {
       if (stopped || busy || !sender) return;
       busy = true;
       // Dynacast switches the layer off while nobody watches; the estimate
       // then measures nothing and must not steer the encoder.
-      const sending = sender
-        .getParameters()
-        .encodings.some((encoding) => encoding.active !== false);
+      const sending = isSending(sender);
       void sender
         .getStats()
         .then(async (report) => {
@@ -169,15 +172,16 @@ export function createNativeVideo(
               (stat.nominated || stat.state === 'succeeded') &&
               typeof stat.availableOutgoingBitrate === 'number'
             ) {
-              available = stat.availableOutgoingBitrate;
+              // The whole connection's; the other screen needs its part.
+              available = stat.availableOutgoingBitrate * uplinkShare(slot);
             }
           });
           const current = controller.current;
           const next = controller.step(available, performance.now(), sending);
           if (next === current || stopped) return;
-          await window.zoia.nativeVideo.setBitrate(next);
+          await window.zoia.nativeVideo.setBitrate(slot, next);
           console.log(
-            `[native-video] bitrate ${(current / 1e6).toFixed(1)} -> ${(next / 1e6).toFixed(1)} Mbps ` +
+            `[native-video ${slot}] bitrate ${(current / 1e6).toFixed(1)} -> ${(next / 1e6).toFixed(1)} Mbps ` +
               `(estimate ${((available ?? 0) / 1e6).toFixed(1)}, ceiling ${(controller.ceiling / 1e6).toFixed(1)})`,
           );
         })
@@ -206,7 +210,7 @@ export function createNativeVideo(
     let previousAt = performance.now();
     reportTimer = setInterval(() => {
       void window.zoia.nativeVideo
-        .stats()
+        .stats(slot)
         .then((current) => {
           const now = performance.now();
           if (stopped || !current) return;
@@ -215,7 +219,7 @@ export function createNativeVideo(
             const encoded = current.framesArrived - previous.framesArrived;
             const average = encoded > 0 ? (current.encodeMs - previous.encodeMs) / encoded : 0;
             console.log(
-              `[native-video] windows delivered ` +
+              `[native-video ${slot}] windows delivered ` +
                 `${((current.framesOffered - previous.framesOffered) / seconds).toFixed(1)} fps, ` +
                 `encoded ${(encoded / seconds).toFixed(1)} fps, ` +
                 `encode avg ${average.toFixed(1)}ms max ${current.maxEncodeMs.toFixed(1)}ms, ` +
@@ -238,12 +242,14 @@ export function createNativeVideo(
   // creates the sender inside publishTrack and negotiates straight after, so
   // the transform is attached at the moment the transceiver is added.
   const originalAddTransceiver = RTCPeerConnection.prototype.addTransceiver;
+  // Only its own wrapper: this one stopping must not take away one the other
+  // screen has just put there and is about to need.
   const restoreAddTransceiver = () => {
-    if (RTCPeerConnection.prototype.addTransceiver !== originalAddTransceiver) {
+    if (RTCPeerConnection.prototype.addTransceiver === waitForTransceiver) {
       RTCPeerConnection.prototype.addTransceiver = originalAddTransceiver;
     }
   };
-  RTCPeerConnection.prototype.addTransceiver = function (
+  function waitForTransceiver(
     this: RTCPeerConnection,
     trackOrKind: MediaStreamTrack | string,
     init?: RTCRtpTransceiverInit,
@@ -254,7 +260,8 @@ export function createNativeVideo(
       attachTo(transceiver.sender);
     }
     return transceiver;
-  };
+  }
+  RTCPeerConnection.prototype.addTransceiver = waitForTransceiver;
 
   return {
     track: generator,
@@ -268,7 +275,7 @@ export function createNativeVideo(
     encoder: () => encoderName,
     async start() {
       started = true;
-      const info = await window.zoia.nativeVideo.start({
+      const info = await window.zoia.nativeVideo.start(slot, {
         hwnd: 'hwnd' in target ? target.hwnd : null,
         displayId: 'displayId' in target ? target.displayId : null,
         framerate: quality.maxFramerate,
@@ -280,7 +287,7 @@ export function createNativeVideo(
       size = { width: info.width, height: info.height };
       encoderName = info.encoder;
       console.log(
-        `[native-video] ${info.encoder} at ${info.width}x${info.height}, ` +
+        `[native-video ${slot}] ${info.encoder} at ${info.width}x${info.height}, ` +
           `GPU priority ${info.gpuPriority}`,
       );
       startAdapting();
@@ -292,12 +299,13 @@ export function createNativeVideo(
       stopped = true;
       if (adaptTimer) clearInterval(adaptTimer);
       adaptTimer = null;
+      setUplinkUser(slot, null);
       if (reportTimer) clearInterval(reportTimer);
       reportTimer = null;
       restoreAddTransceiver();
       window.removeEventListener('message', onPort);
       offError();
-      if (started) await window.zoia.nativeVideo.stop().catch(() => {});
+      if (started) await window.zoia.nativeVideo.stop(slot).catch(() => {});
       await writer.close().catch(() => {});
       await previewWriter.close().catch(() => {});
       generator.stop();

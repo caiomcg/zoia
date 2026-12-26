@@ -19,6 +19,7 @@
  */
 
 import { createRequire } from 'node:module';
+import { MAIN_SHARE, type ShareSlot } from '../shared/ipc';
 
 /** Which encoder the captured frames will actually be handed to. */
 export type HardwareEncoder = 'nvenc' | 'amf' | 'qsv' | 'none';
@@ -37,8 +38,11 @@ interface CaptureAddon {
     adapter: string;
     encoder: HardwareEncoder;
   };
+  /** How many captures run at once. Absent from an addon that had only one. */
+  maxSessions?: number;
   start(
     options: {
+      slot: ShareSlot;
       hwnd?: string;
       /** A point on the screen to capture, in physical pixels. */
       monitor?: { x: number; y: number };
@@ -61,10 +65,10 @@ interface CaptureAddon {
     /** Whether the capture runs ahead of a game on the GPU. Absent from an older addon. */
     gpuPriority?: string;
   };
-  stop(): { framesArrived: number; averageEncodeMs: number };
-  stats(): CaptureStats;
-  requestKeyframe(): void;
-  setBitrate(bitsPerSecond: number): void;
+  stop(slot: ShareSlot): { framesArrived: number; averageEncodeMs: number };
+  stats(slot: ShareSlot): CaptureStats;
+  requestKeyframe(slot: ShareSlot): void;
+  setBitrate(bitsPerSecond: number, slot: ShareSlot): void;
 }
 
 const requireNative = createRequire(import.meta.url);
@@ -153,9 +157,15 @@ export function capabilities(): Capabilities {
   }
 }
 
-let running = false;
+/** The captures under way. Two can be, one for each screen shared (ADR 0058). */
+const running = new Set<ShareSlot>();
+
+export function isRunning(): boolean {
+  return running.size > 0;
+}
 
 export function start(
+  slot: ShareSlot,
   /** A window's handle, or a point (physical pixels) on the screen to capture. */
   target: number | { x: number; y: number },
   framerate: number,
@@ -178,11 +188,21 @@ export function start(
   const native = load();
   if (!native) throw new Error(loadError ?? 'The native capture module is unavailable.');
 
-  stop();
+  // An addon with a single capture ignores the slot, and starting the second
+  // screen on it would take the first one's capture away.
+  if (slot >= (native.maxSessions ?? 1)) {
+    throw new Error(
+      'The native capture addon is older than this app and runs one capture at a time. ' +
+        'Rebuild it with `npm run build:native` in desktop/, with the app closed.',
+    );
+  }
+
+  stop(slot);
   const info = native.start(
     // As a string: an HWND is a 64-bit handle and a double cannot carry one
     // faithfully.
     {
+      slot,
       ...(typeof target === 'number' ? { hwnd: String(target) } : { monitor: target }),
       framerate,
       bitrate,
@@ -199,7 +219,7 @@ export function start(
       if (packet) onPacket(packet, keyframe === true);
     },
   );
-  running = true;
+  running.add(slot);
   return info;
 }
 
@@ -223,9 +243,9 @@ export function outdatedAddon(): string | null {
 }
 
 /** Makes the encoder's next frame a keyframe. A no-op when frames go out raw. */
-export function requestKeyframe(): void {
-  if (!running) return;
-  load()?.requestKeyframe();
+export function requestKeyframe(slot: ShareSlot): void {
+  if (!running.has(slot)) return;
+  load()?.requestKeyframe(slot);
 }
 
 /**
@@ -233,11 +253,11 @@ export function requestKeyframe(): void {
  * Throws when nothing is encoding — raw frames go to ffmpeg, whose rate is
  * fixed for its run.
  */
-export function setBitrate(bitsPerSecond: number): void {
-  if (!running) throw new Error('No capture is running.');
+export function setBitrate(slot: ShareSlot, bitsPerSecond: number): void {
+  if (!running.has(slot)) throw new Error('No capture is running.');
   const native = load();
   if (!native) throw new Error('The native capture module is unavailable.');
-  native.setBitrate(Math.round(bitsPerSecond));
+  native.setBitrate(Math.round(bitsPerSecond), slot);
 }
 
 /** Running totals from the addon; diff two readings for a rate. */
@@ -255,21 +275,22 @@ export interface CaptureStats {
   maxGapMs?: number;
 }
 
-export function stats(): CaptureStats | null {
-  if (!running) return null;
+export function stats(slot: ShareSlot = MAIN_SHARE): CaptureStats | null {
+  if (!running.has(slot)) return null;
   try {
-    return load()?.stats() ?? null;
+    return load()?.stats(slot) ?? null;
   } catch {
     return null;
   }
 }
 
-export function stop(): { framesArrived: number; averageEncodeMs: number } | null {
-  if (!running) return null;
-  running = false;
+export function stop(
+  slot: ShareSlot = MAIN_SHARE,
+): { framesArrived: number; averageEncodeMs: number } | null {
+  if (!running.delete(slot)) return null;
   const native = load();
   try {
-    return native?.stop() ?? null;
+    return native?.stop(slot) ?? null;
   } catch {
     return null;
   }

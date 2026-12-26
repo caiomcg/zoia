@@ -174,6 +174,27 @@ long SetProcessGpuClass(int priorityClass) {
   return setClass ? setClass(GetCurrentProcess(), priorityClass) : -1;
 }
 
+// Captures that have raised the priority above. It belongs to the process, not
+// to a capture, and two can run at once (ADR 0058): the first to stop used to
+// be the only one, and would now drop the other back behind the game.
+int raisedCaptures = 0;
+std::mutex raisedMutex;
+
+/** Raises the process for one more capture; true when Windows agreed. */
+bool RaiseGpuClass(long* status) {
+  std::lock_guard<std::mutex> guard(raisedMutex);
+  *status = SetProcessGpuClass(kGpuClassHigh);
+  if (*status != 0) return false;
+  ++raisedCaptures;
+  return true;
+}
+
+/** One capture that raised it is done; the last one puts it back. */
+void LowerGpuClass() {
+  std::lock_guard<std::mutex> guard(raisedMutex);
+  if (--raisedCaptures == 0) SetProcessGpuClass(kGpuClassNormal);
+}
+
 struct AdapterChoice {
   ComPtr<IDXGIAdapter1> adapter;
   UINT vendorId = 0;
@@ -914,8 +935,8 @@ class Session {
     // device ahead of anything else the process draws. Neither is required:
     // a Windows that refuses leaves the capture where it always was, and the
     // answer is reported so a hitching broadcast's log says which it got.
-    const long classStatus = SetProcessGpuClass(kGpuClassHigh);
-    gpuClassRaised_ = classStatus == 0;
+    long classStatus = 0;
+    gpuClassRaised_ = RaiseGpuClass(&classStatus);
     const HRESULT threadPriority = dxgiDevice->SetGPUThreadPriority(7);
     {
       char buffer[96];
@@ -1189,7 +1210,7 @@ class Session {
     // Only while capturing: nothing else this process does on the GPU has a
     // reason to run ahead of a game. Before the check below, so a capture
     // that failed to start gives the priority back too.
-    if (gpuClassRaised_.exchange(false)) SetProcessGpuClass(kGpuClassNormal);
+    if (gpuClassRaised_.exchange(false)) LowerGpuClass();
     if (!running_.exchange(false)) return;
 
     try {
@@ -1738,7 +1759,10 @@ class Session {
     const napi_status status = tsfn_.NonBlockingCall(
         payload, [](Napi::Env env, Napi::Function callback, decltype(payload) value) {
           auto& [bytes, key, err] = *value;
-          if (!err.empty()) {
+          if (env == nullptr || callback.IsEmpty()) {
+            // Torn down with frames still queued, as EmitRaw's are: quitting
+            // while live with frames waiting took the process down here.
+          } else if (!err.empty()) {
             callback.Call({Napi::String::New(env, err), env.Undefined(), env.Undefined()});
           } else {
             callback.Call({env.Null(),
@@ -1868,7 +1892,20 @@ class Session {
  * Init, while the process is still whole; what is left is reclaimed by
  * the OS with the process, which is all a driver object at exit needs.
  */
-Session& g_session = *new Session();
+constexpr uint32_t kMaxSessions = 2;
+Session* const g_sessions = new Session[kMaxSessions];
+
+/**
+ * The capture a call is about: 0, the main share, unless it names another
+ * (ADR 0058). Null, with a JavaScript exception pending, for one that cannot be.
+ */
+Session* SessionAt(Napi::Env env, const Napi::Value& slot) {
+  if (slot.IsUndefined()) return &g_sessions[0];
+  const uint32_t index = slot.IsNumber() ? slot.ToNumber().Uint32Value() : kMaxSessions;
+  if (index < kMaxSessions) return &g_sessions[index];
+  Napi::RangeError::New(env, "No such capture slot.").ThrowAsJavaScriptException();
+  return nullptr;
+}
 
 Napi::Value Start(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
@@ -1879,6 +1916,8 @@ Napi::Value Start(const Napi::CallbackInfo& info) {
   }
 
   const Napi::Object options = info[0].As<Napi::Object>();
+  Session* const session = SessionAt(env, options.Get("slot"));
+  if (!session) return env.Undefined();
   // A screen is named by a point on it, in physical pixels, and Windows says
   // which monitor that is. A window by its handle — passed as a string: an
   // HWND does not survive a double precisely enough to be worth trusting.
@@ -1909,24 +1948,24 @@ Napi::Value Start(const Napi::CallbackInfo& info) {
 
   auto tsfn = Napi::ThreadSafeFunction::New(env, info[1].As<Napi::Function>(), "zoia-capture", 0, 1);
   const std::string error =
-      g_session.Start(hwnd, monitor, fps, bitrate, maxWidth, maxHeight, showBorder, tsfn);
+      session->Start(hwnd, monitor, fps, bitrate, maxWidth, maxHeight, showBorder, tsfn);
   if (!error.empty()) {
-    g_session.Stop();
+    session->Stop();
     Napi::Error::New(env, error).ThrowAsJavaScriptException();
     return env.Undefined();
   }
 
   Napi::Object result = Napi::Object::New(env);
-  result.Set("width", Napi::Number::New(env, g_session.width()));
-  result.Set("height", Napi::Number::New(env, g_session.height()));
+  result.Set("width", Napi::Number::New(env, session->width()));
+  result.Set("height", Napi::Number::New(env, session->height()));
   // The caller cannot configure ffmpeg without knowing which of the two kinds
   // of payload is about to start arriving.
-  result.Set("output", Napi::String::New(env, g_session.output()));
-  result.Set("fallbackReason", Napi::String::New(env, g_session.fallbackReason()));
-  result.Set("vendor", Napi::String::New(env, g_session.vendor()));
-  result.Set("adapter", Napi::String::New(env, g_session.adapterName()));
-  result.Set("encoder", Napi::String::New(env, g_session.encoderName()));
-  result.Set("gpuPriority", Napi::String::New(env, g_session.gpuPriority()));
+  result.Set("output", Napi::String::New(env, session->output()));
+  result.Set("fallbackReason", Napi::String::New(env, session->fallbackReason()));
+  result.Set("vendor", Napi::String::New(env, session->vendor()));
+  result.Set("adapter", Napi::String::New(env, session->adapterName()));
+  result.Set("encoder", Napi::String::New(env, session->encoderName()));
+  result.Set("gpuPriority", Napi::String::New(env, session->gpuPriority()));
   return result;
 }
 
@@ -1937,7 +1976,9 @@ Napi::Value SetBitrate(const Napi::CallbackInfo& info) {
         .ThrowAsJavaScriptException();
     return env.Undefined();
   }
-  const std::string error = g_session.SetBitrate(info[0].ToNumber().Uint32Value());
+  Session* const session = SessionAt(env, info[1]);
+  if (!session) return env.Undefined();
+  const std::string error = session->SetBitrate(info[0].ToNumber().Uint32Value());
   if (!error.empty()) {
     Napi::Error::New(env, error).ThrowAsJavaScriptException();
   }
@@ -1945,31 +1986,35 @@ Napi::Value SetBitrate(const Napi::CallbackInfo& info) {
 }
 
 Napi::Value RequestKeyframe(const Napi::CallbackInfo& info) {
-  g_session.RequestKeyframe();
+  if (Session* const session = SessionAt(info.Env(), info[0])) session->RequestKeyframe();
   return info.Env().Undefined();
 }
 
 // Running totals, for the raw path's periodic log line; the caller diffs them.
 Napi::Value Stats(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
+  Session* const session = SessionAt(env, info[0]);
+  if (!session) return env.Undefined();
   Napi::Object stats = Napi::Object::New(env);
-  stats.Set("framesOffered", Napi::Number::New(env, static_cast<double>(g_session.offered())));
-  stats.Set("framesArrived", Napi::Number::New(env, static_cast<double>(g_session.arrived())));
-  stats.Set("encodeMs", Napi::Number::New(env, g_session.encodeNanos() / 1e6));
-  stats.Set("maxReadbackMs", Napi::Number::New(env, g_session.takeMaxReadbackNanos() / 1e6));
-  stats.Set("maxEncodeMs", Napi::Number::New(env, g_session.takeMaxEncodeNanos() / 1e6));
-  stats.Set("maxGapMs", Napi::Number::New(env, g_session.takeMaxGapNanos() / 1e6));
+  stats.Set("framesOffered", Napi::Number::New(env, static_cast<double>(session->offered())));
+  stats.Set("framesArrived", Napi::Number::New(env, static_cast<double>(session->arrived())));
+  stats.Set("encodeMs", Napi::Number::New(env, session->encodeNanos() / 1e6));
+  stats.Set("maxReadbackMs", Napi::Number::New(env, session->takeMaxReadbackNanos() / 1e6));
+  stats.Set("maxEncodeMs", Napi::Number::New(env, session->takeMaxEncodeNanos() / 1e6));
+  stats.Set("maxGapMs", Napi::Number::New(env, session->takeMaxGapNanos() / 1e6));
   stats.Set("framesBacklogged",
-            Napi::Number::New(env, static_cast<double>(g_session.backlogDropped())));
+            Napi::Number::New(env, static_cast<double>(session->backlogDropped())));
   return stats;
 }
 
 Napi::Value Stop(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
+  Session* const session = SessionAt(env, info[0]);
+  if (!session) return env.Undefined();
   Napi::Object stats = Napi::Object::New(env);
-  stats.Set("framesArrived", Napi::Number::New(env, static_cast<double>(g_session.arrived())));
-  stats.Set("averageEncodeMs", Napi::Number::New(env, g_session.averageEncodeMs()));
-  g_session.Stop();
+  stats.Set("framesArrived", Napi::Number::New(env, static_cast<double>(session->arrived())));
+  stats.Set("averageEncodeMs", Napi::Number::New(env, session->averageEncodeMs()));
+  session->Stop();
   return stats;
 }
 
@@ -2023,13 +2068,20 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("stats", Napi::Function::New(env, Stats));
   exports.Set("requestKeyframe", Napi::Function::New(env, RequestKeyframe));
   exports.Set("setBitrate", Napi::Function::New(env, SetBitrate));
+  // How many captures can run at once. Absent from an older addon, which had
+  // one and would silently restart it for a second share.
+  exports.Set("maxSessions", Napi::Number::New(env, kMaxSessions));
   exports.Set("isSupported", Napi::Function::New(env, IsSupported));
 
   // Stops a capture still running when the environment is torn down —
   // quitting mid-broadcast — before the process starts exiting, rather than
-  // leaving it to a destructor at exit (see g_session).
+  // leaving it to a destructor at exit (see g_sessions).
   napi_add_env_cleanup_hook(
-      env, [](void*) { g_session.Stop(); }, nullptr);
+      env,
+      [](void*) {
+        for (uint32_t i = 0; i < kMaxSessions; ++i) g_sessions[i].Stop();
+      },
+      nullptr);
   return exports;
 }
 

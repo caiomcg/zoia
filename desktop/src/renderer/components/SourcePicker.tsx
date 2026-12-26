@@ -9,19 +9,31 @@ import { useConfirm } from './ConfirmDialog';
  * Quality lives here rather than in the top bar because this is the moment it
  * is decided. In the bar it spent almost all of its time disabled — it cannot
  * be changed mid-share — and was read, if at all, long after the choice had
- * been made. Hardware encoding moved to Settings.
+ * been made. What encodes it is chosen here too, for this screen alone (ADR
+ * 0058); Settings only says what it starts as.
  */
 export default function SourcePicker({
   onPick,
   onCancel,
   presetId,
   onPresetChange,
+  second = false,
+  encoder,
   closing = false,
 }: {
   onPick: (source: SourceInfo) => void;
   onCancel: () => void;
   presetId: string;
   onPresetChange: (id: string) => void;
+  /** Choosing the second screen, beside one already shared (ADR 0058). */
+  second?: boolean;
+  /** GPU or CPU for this screen. Absent on a machine with only one of them. */
+  encoder?: {
+    gpu: boolean;
+    onChange: (gpu: boolean) => void;
+    /** The other screen has the one GPU encoder there is, so this uses the CPU. */
+    gpuTaken: boolean;
+  };
   /** Fading out: it stays on screen for that, and ignores clicks. */
   closing?: boolean;
 }) {
@@ -124,7 +136,7 @@ export default function SourcePicker({
     <div className={`picker-backdrop${closing ? ' closing' : ''}`} onClick={onCancel}>
       <div className="picker" onClick={(e) => e.stopPropagation()}>
         <header>
-          <h2>{t('picker.title')}</h2>
+          <h2>{t(second ? 'picker.titleSecond' : 'picker.title')}</h2>
           <div className="picker-header-actions">
             <input
               autoFocus
@@ -232,6 +244,22 @@ export default function SourcePicker({
                 ))}
               </select>
             </label>
+            {encoder && (
+              <label
+                className="picker-option"
+                title={encoder.gpuTaken ? t('picker.encoderOneOnly') : undefined}
+              >
+                <span>{t('picker.encoder')}</span>
+                <select
+                  value={encoder.gpu && !encoder.gpuTaken ? 'gpu' : 'cpu'}
+                  disabled={encoder.gpuTaken}
+                  onChange={(e) => encoder.onChange(e.target.value === 'gpu')}
+                >
+                  <option value="gpu">{t('picker.encoderGpu')}</option>
+                  <option value="cpu">{t('picker.encoderCpu')}</option>
+                </select>
+              </label>
+            )}
           </div>
 
           <button onClick={onCancel}>{t('common.cancel')}</button>
