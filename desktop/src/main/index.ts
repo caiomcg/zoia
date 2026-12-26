@@ -37,9 +37,17 @@ import {
   CUSTOM_EMOJI_MAX_BYTES,
   IDLE_AWAY_MS,
   IPC,
+  MAIN_SHARE,
   PRESENCES,
+  SECOND_SHARE,
 } from '../shared/ipc';
-import type { Birthday, ChatSendExtras, GpuStatus, ScheduledEventInput } from '../shared/ipc';
+import type {
+  Birthday,
+  ChatSendExtras,
+  GpuStatus,
+  ScheduledEventInput,
+  ShareSlot,
+} from '../shared/ipc';
 import {
   checkForUpdate,
   getUpdaterConfig,
@@ -816,7 +824,7 @@ function registerIpc(): void {
           context: attemptContext(options),
         });
         capture.stop();
-        sources.startWarming();
+        resumeWarming();
         throw error;
       }
     },
@@ -855,7 +863,7 @@ function registerIpc(): void {
     // thumbnail cache from here on buys nothing and repeatedly logs WGC
     // "Source is not capturable" for windows it cannot grab.
     sources.stopWarming();
-    unwatchWindow();
+    unwatchWindow(MAIN_SHARE);
 
     const target = options.hwnd ?? screenPoint(options.displayId ?? null);
 
@@ -870,6 +878,7 @@ function registerIpc(): void {
       let info: ReturnType<typeof capture.start>;
       try {
         info = capture.start(
+          MAIN_SHARE,
           target,
           options.framerate,
           options.bitrate,
@@ -906,7 +915,7 @@ function registerIpc(): void {
             }),
         );
       } catch (err) {
-        sources.startWarming();
+        resumeWarming();
         throw err;
       }
       if (info.fallbackReason) {
@@ -925,11 +934,11 @@ function registerIpc(): void {
         });
       }
       await encoder.start(mainWindow, { ...options, frames: info });
-      watchWindow(options.hwnd, () => {
+      watchWindow(MAIN_SHARE, options.hwnd, () => {
         capture.stop();
-        audioCapture.stopCapture();
+        audioCapture.stopCapture(MAIN_SHARE);
         void encoder.shutdown().finally(() => {
-          sources.startWarming();
+          resumeWarming();
           void api.whipRelease().catch(() => {});
           if (!mainWindow.isDestroyed()) {
             mainWindow.webContents.send(IPC.encoderStatus, {
@@ -949,7 +958,7 @@ function registerIpc(): void {
 
     // Only a window carries audio; a screen share is deliberately silent.
     if (options.withAudio && options.processId !== null) {
-      audioCapture.startCapture(mainWindow, options.processId, encoder.writeAudio);
+      audioCapture.startCapture(MAIN_SHARE, mainWindow, options.processId, encoder.writeAudio);
     }
   }
 
@@ -957,36 +966,46 @@ function registerIpc(): void {
   // and the capture has to come down with it or it keeps feeding a pipe that
   // is gone.
   encoder.setOnExit(() => {
-    unwatchWindow();
+    unwatchWindow(MAIN_SHARE);
     capture.stop();
-    audioCapture.stopCapture();
-    sources.startWarming();
+    audioCapture.stopCapture(MAIN_SHARE);
+    resumeWarming();
     void api.whipRelease().catch(() => {});
   });
 
   // WGC never reports the captured window closing; its frames just stop and
   // the broadcast would sit on the last one. Polled here instead, for both
   // native paths, and reported as the capture ending.
-  let windowWatch: NodeJS.Timeout | null = null;
-  function watchWindow(hwnd: number | null, onGone: () => void): void {
-    unwatchWindow();
+  const windowWatches = new Map<ShareSlot, NodeJS.Timeout>();
+  function watchWindow(slot: ShareSlot, hwnd: number | null, onGone: () => void): void {
+    unwatchWindow(slot);
     if (hwnd === null) return;
-    windowWatch = setInterval(() => {
-      if (sources.windowExists(hwnd)) return;
-      unwatchWindow();
-      onGone();
-    }, 1000);
+    windowWatches.set(
+      slot,
+      setInterval(() => {
+        if (sources.windowExists(hwnd)) return;
+        unwatchWindow(slot);
+        onGone();
+      }, 1000),
+    );
   }
-  function unwatchWindow(): void {
-    if (windowWatch) clearInterval(windowWatch);
-    windowWatch = null;
+  function unwatchWindow(slot: ShareSlot): void {
+    clearInterval(windowWatches.get(slot));
+    windowWatches.delete(slot);
+  }
+
+  // The picker's pictures are refreshed again once nothing is captured: with
+  // two screens shared (ADR 0058), the first to stop must not restart them
+  // under the other.
+  function resumeWarming(): void {
+    if (!capture.isRunning() && !audioCapture.isRunning()) sources.startWarming();
   }
 
   // Frames go to the renderer's transform worker over this port, not over
   // ordinary IPC: IPC lands on the page's main thread, which also relays the
   // app's audio to its worklet, and 4K frames arriving there delayed audio
   // chunks enough to be heard as crackling.
-  let nativePort: MessagePortMain | null = null;
+  const nativePorts = new Map<ShareSlot, MessagePortMain>();
 
   /**
    * The middle of a display, in physical pixels, for the addon to find its
@@ -1017,6 +1036,7 @@ function registerIpc(): void {
     IPC.nativeVideoStart,
     (
       _event,
+      slot: ShareSlot,
       options: {
         hwnd: number | null;
         displayId: string | null;
@@ -1032,15 +1052,16 @@ function registerIpc(): void {
       const target = options.hwnd ?? screenPoint(options.displayId);
       if (target === null) throw new Error('That screen is no longer connected.');
       sources.stopWarming();
-      unwatchWindow();
-      nativePort?.close();
+      unwatchWindow(slot);
+      nativePorts.get(slot)?.close();
       const { port1, port2 } = new MessageChannelMain();
-      nativePort = port1;
+      nativePorts.set(slot, port1);
       port1.start();
-      win.webContents.postMessage(IPC.nativeVideoPort, null, [port2]);
+      win.webContents.postMessage(IPC.nativeVideoPort, slot, [port2]);
       let info: ReturnType<typeof capture.start>;
       try {
         info = capture.start(
+          slot,
           target,
           options.framerate,
           options.bitrate,
@@ -1050,30 +1071,30 @@ function registerIpc(): void {
             port1.postMessage({ data: packet, keyframe });
           },
           (message) => {
-            if (!win.isDestroyed()) win.webContents.send(IPC.nativeVideoError, message);
+            if (!win.isDestroyed()) win.webContents.send(IPC.nativeVideoError, slot, message);
           },
         );
       } catch (err) {
-        sources.startWarming();
+        resumeWarming();
         throw err;
       }
       if (info.output !== 'h264') {
         // NVENC or AMF declined, and the addon fell back to raw frames, which
         // only the ffmpeg route can encode.
-        capture.stop();
-        sources.startWarming();
+        capture.stop(slot);
+        resumeWarming();
         throw new Error(
           capture.outdatedAddon() ??
             `Hardware encoding is unavailable: ${info.fallbackReason || `no encoder for ${info.adapter}`}`,
         );
       }
       console.log(
-        `[native-video] ${info.adapter} -> ${info.width}x${info.height} (${info.encoder}), ` +
+        `[native-video ${slot}] ${info.adapter} -> ${info.width}x${info.height} (${info.encoder}), ` +
           `GPU priority ${info.gpuPriority ?? 'unknown'}`,
       );
-      watchWindow(options.hwnd, () => {
+      watchWindow(slot, options.hwnd, () => {
         if (!win.isDestroyed()) {
-          win.webContents.send(IPC.nativeVideoError, 'The shared window was closed.');
+          win.webContents.send(IPC.nativeVideoError, slot, 'The shared window was closed.');
         }
       });
       return {
@@ -1086,7 +1107,7 @@ function registerIpc(): void {
   );
 
   // The renderer's bandwidth estimate, applied to the running encoder.
-  ipcMain.handle(IPC.nativeVideoBitrate, (_event, bitsPerSecond: unknown) => {
+  ipcMain.handle(IPC.nativeVideoBitrate, (_event, slot: ShareSlot, bitsPerSecond: unknown) => {
     if (
       typeof bitsPerSecond !== 'number' ||
       !Number.isFinite(bitsPerSecond) ||
@@ -1094,13 +1115,13 @@ function registerIpc(): void {
     ) {
       throw new Error(`Not a bitrate: ${String(bitsPerSecond)}`);
     }
-    capture.setBitrate(bitsPerSecond);
+    capture.setBitrate(slot, bitsPerSecond);
   });
 
   // Read by the renderer for its periodic log line (native-video.ts): the
   // packaged app has no main-process console for a tester to copy from.
-  ipcMain.handle(IPC.nativeVideoStats, () => {
-    const stats = capture.stats();
+  ipcMain.handle(IPC.nativeVideoStats, (_event, slot: ShareSlot) => {
+    const stats = capture.stats(slot);
     if (!stats) return null;
     return {
       framesOffered: stats.framesOffered,
@@ -1112,36 +1133,38 @@ function registerIpc(): void {
     };
   });
 
-  ipcMain.handle(IPC.nativeVideoStop, () => {
-    unwatchWindow();
-    nativePort?.close();
-    nativePort = null;
-    const stats = capture.stop();
+  ipcMain.handle(IPC.nativeVideoStop, (_event, slot: ShareSlot) => {
+    unwatchWindow(slot);
+    nativePorts.get(slot)?.close();
+    nativePorts.delete(slot);
+    const stats = capture.stop(slot);
     if (stats) {
       console.log(
-        `[native-video] stopped: ${stats.framesArrived} frames, ` +
+        `[native-video ${slot}] stopped: ${stats.framesArrived} frames, ` +
           `${stats.averageEncodeMs.toFixed(1)}ms average encode`,
       );
     }
-    sources.startWarming();
+    resumeWarming();
   });
 
-  ipcMain.handle(IPC.nativeVideoKeyframe, () => capture.requestKeyframe());
+  ipcMain.handle(IPC.nativeVideoKeyframe, (_event, slot: ShareSlot) =>
+    capture.requestKeyframe(slot),
+  );
 
   ipcMain.handle(IPC.encoderStop, async () => {
-    unwatchWindow();
+    unwatchWindow(MAIN_SHARE);
     encoderGeneration++;
     capture.stop();
     await encoder.shutdown();
-    audioCapture.stopCapture();
-    sources.startWarming();
+    audioCapture.stopCapture(MAIN_SHARE);
+    resumeWarming();
     // ffmpeg's own WHIP teardown request does not reliably reach the SFU —
     // measured: "Failed to read response from DELETE". Removing the publisher
     // server-side makes stopping definite instead of waiting on a timeout.
     await api.whipRelease().catch(() => {});
   });
 
-  ipcMain.handle(IPC.audioStart, (_event, processId: number | null) => {
+  ipcMain.handle(IPC.audioStart, (_event, slot: ShareSlot, processId: number | null) => {
     if (!mainWindow) return;
     // Nobody picks a new source mid-broadcast, so refreshing the picker's
     // thumbnail cache from here on buys nothing — and it is not free: each
@@ -1149,11 +1172,11 @@ function registerIpc(): void {
     // WGC "Source is not capturable" for ones it cannot grab) on the same
     // process that relays captured audio to the renderer.
     sources.stopWarming();
-    audioCapture.startCapture(mainWindow, processId);
+    audioCapture.startCapture(slot, mainWindow, processId);
   });
-  ipcMain.handle(IPC.audioStop, () => {
-    audioCapture.stopCapture();
-    sources.startWarming();
+  ipcMain.handle(IPC.audioStop, (_event, slot: ShareSlot) => {
+    audioCapture.stopCapture(slot);
+    resumeWarming();
   });
 }
 
@@ -1291,8 +1314,10 @@ app.whenReady().then(async () => {
 function stopBackgroundWork() {
   stopUpdater();
   sources.stopWarming();
-  audioCapture.stopCapture();
-  capture.stop();
+  for (const slot of [MAIN_SHARE, SECOND_SHARE] as const) {
+    audioCapture.stopCapture(slot);
+    capture.stop(slot);
+  }
   void encoder.shutdown();
 }
 

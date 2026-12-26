@@ -36,7 +36,7 @@ import { usePlayingSound } from '../soundboard/player';
 import { useT } from '../i18n';
 import { useLeaving } from '../presence';
 import type { PresenceController } from '../chat/usePresence';
-import LiveCard, { type SidebarCamera, type SidebarLive } from './LiveCard';
+import LiveCard, { type SidebarCamera, type SidebarLive, type SidebarScreen } from './LiveCard';
 import { useRoomPreview } from '../livekit/broadcast-preview';
 
 /**
@@ -52,6 +52,8 @@ import { useRoomPreview } from '../livekit/broadcast-preview';
 export interface StageMarks {
   watching: ReadonlySet<string>;
   cameras: ReadonlySet<string>;
+  /** Whose second screen, beside their first (ADR 0058). */
+  seconds: ReadonlySet<string>;
   localWatched: boolean;
 }
 
@@ -72,9 +74,12 @@ export interface SidebarShare {
   onCamera: () => void;
   /** While a screen is live: its row in the live card. */
   live?: SidebarLive;
+  /** While a second screen is shared beside it: its own row (ADR 0058). */
+  second?: SidebarScreen;
+  onAddSecond: () => void;
   /** While the camera is on: its row in the live card. */
   camera?: SidebarCamera;
-  /** Both on: the live card's last button stops everything. */
+  /** More than one thing on: the live card's last button stops everything. */
   onStopAll: () => void;
 }
 
@@ -443,6 +448,7 @@ export default function Sidebar({
   onHoverBroadcast,
   onWatchBroadcast,
   onToggleCamera,
+  onToggleSecond,
   chats,
   textChats,
   onMessageMember,
@@ -496,6 +502,8 @@ export default function Sidebar({
   onWatchBroadcast: (target: GridTarget) => void;
   /** Puts someone's camera on stage, or takes it off again. */
   onToggleCamera: (identity: string) => void;
+  /** Puts their second screen on the stage, or takes it off (ADR 0058). */
+  onToggleSecond: (identity: string) => void;
   /** Direct messages (ADR 0047) and the people on the server, in the Chats tab. */
   chats?: (collapsed: boolean) => ReactNode;
   /** The text chats everyone sees (ADR 0036), above the voice channels. */
@@ -721,6 +729,7 @@ export default function Sidebar({
     onHover: onHoverBroadcast,
     onWatch: onWatchBroadcast,
     onToggleCamera,
+    onToggleSecond,
     collapsed,
     speaking: voice?.speaking,
     onMessage: onMessageMember,
@@ -1238,9 +1247,12 @@ export default function Sidebar({
           </div>
           {/* What you are sharing, screen and camera in one card: said in
               words, with their stops, where they cannot be missed. */}
-          {share && (share.screenLive || share.cameraLive) && (
+          {share && (share.screenLive || share.second || share.cameraLive) && (
             <LiveCard
               screen={share.screenLive ? (share.live ?? null) : null}
+              second={share.second ?? null}
+              watching={share.live?.watching ?? 0}
+              onAddSecond={share.disabled ? undefined : share.onAddSecond}
               camera={share.cameraLive ? (share.camera ?? null) : null}
               onStopAll={share.onStopAll}
             />
@@ -1273,10 +1285,13 @@ export default function Sidebar({
 
       <div className="sidebar-footer">
         {/* Collapsed, the voice bar is gone, but sharing must not be, nor stopping it. */}
-        {collapsed && currentChannel !== null && share?.live && share.screenLive && (
+        {collapsed && currentChannel !== null && (share?.screenLive || share?.second) && (
           <button
             className="icon-button sidebar-settings live-card-stop-compact"
-            onClick={share.live.onStop}
+            onClick={() => {
+              if (share.screenLive) share.live?.onStop();
+              share.second?.onStop();
+            }}
             title={t('common.stopSharing')}
             aria-label={t('common.stopSharing')}
           >
@@ -1677,6 +1692,7 @@ function MemberRow({
   onHover,
   onWatch,
   onToggleCamera,
+  onToggleSecond,
   collapsed,
   onContextMenu,
   speaking,
@@ -1701,6 +1717,8 @@ function MemberRow({
   onHover: (target: GridTarget | null, anchor?: DOMRect) => void;
   onWatch: (target: GridTarget) => void;
   onToggleCamera: (identity: string) => void;
+  /** Puts their second screen on the stage, or takes it off (ADR 0058). */
+  onToggleSecond: (identity: string) => void;
   /** The list is down to avatars, with no room for the camera button. */
   collapsed: boolean;
 }) {
@@ -1710,6 +1728,9 @@ function MemberRow({
   const live = m.sharesScreen;
   // Not on your own row: your camera is always in your grid while it is on.
   const camera = m.hasCamera && !m.isLocal;
+  // The row opens their first screen; the second has a button too. Yours are
+  // both on your stage for as long as they are on.
+  const second = m.sharesBothScreens && !m.isLocal;
   const cameraShown = camera && stage.cameras.has(m.identity);
   const target = { identity: m.identity, isLocal: m.isLocal };
   const loading = !m.isLocal && loadingRemoteIds.has(m.identity);
@@ -1777,6 +1798,13 @@ function MemberRow({
         </span>
       )}
       {loading && <span className="stream-state">{t('common.loading')}</span>}
+      {second && (
+        <SecondToggle
+          name={m.name}
+          shown={stage.seconds.has(m.identity)}
+          onToggle={() => onToggleSecond(m.identity)}
+        />
+      )}
       {camera && (
         <CameraToggle
           className="member-camera"
@@ -2072,6 +2100,48 @@ function IconKick() {
  * row, in the open list only: the collapsed one has no room for it beside the
  * avatar, so a camera is put on from the open list.
  */
+/** Someone sharing two screens: puts the second on the stage, or takes it off. */
+function SecondToggle({
+  name,
+  shown,
+  onToggle,
+}: {
+  name: string;
+  shown: boolean;
+  onToggle: () => void;
+}) {
+  const t = useT();
+  const label = shown ? t('sidebar.hideSecond', { name }) : t('sidebar.showSecond', { name });
+  return (
+    <button
+      className={`member-camera${shown ? ' active' : ''}`}
+      aria-pressed={shown}
+      title={label}
+      aria-label={label}
+      // The row behind it opens the first screen.
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggle();
+      }}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        width="16"
+        height="16"
+        aria-hidden="true"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.2"
+        strokeLinejoin="round"
+      >
+        <path d="M7 6V4.5h14.5V15H19" />
+        <rect x="2.5" y="8.5" width="14" height="11" rx="1.5" />
+      </svg>
+    </button>
+  );
+}
+
 function CameraToggle({
   className,
   name,

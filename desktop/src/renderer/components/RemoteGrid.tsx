@@ -12,7 +12,8 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import type { LocalVideoTrack, RemoteTrack } from 'livekit-client';
-import { cameraView, viewOwner, type RemoteScreen } from '../livekit/useRoom';
+import type { RemoteScreen } from '../livekit/useRoom';
+import { cameraView, isSecondView, secondView, soundOf, viewOwner } from '../livekit/views';
 import { useShownTrack } from '../livekit/useShownTrack';
 import Avatar from './Avatar';
 import { PopoutPlayer, usePopout } from './Popout';
@@ -44,7 +45,7 @@ import { useDucked } from '../voice/duck';
  * chosen from someone's row in the channel list, and the cameras put there by
  * the camera button beside someone's name. Nothing of anyone else opens by
  * itself. A screen and a camera shared together are two pictures, each a
- * tile of its own (ADR 0034). What is on the stage is heard; there is no
+ * tile of its own (ADR 0034), and so are two screens (ADR 0058). What is on the stage is heard; there is no
  * listening without watching.
  *
  * The broadcasts not on stage are found in the channel list: hovering someone
@@ -59,7 +60,7 @@ import { useDucked } from '../voice/duck';
  * overlays and the cursor fade. Large tiles ask for the high simulcast layer,
  * thumbnails for the low one (see setRemoteFocus).
  *
- * Volume and mute are kept per person, here rather than in the tile, so they
+ * Volume and mute are kept per person, and apart for a second screen, here rather than in the tile, so they
  * survive a tile moving between the strip and a large slot.
  */
 
@@ -69,7 +70,10 @@ export const LOCAL_SPOTLIGHT = '__local__';
 /** Your camera, beside your screen, when you put it on your own stage. */
 const LOCAL_CAMERA = cameraView(LOCAL_SPOTLIGHT);
 
-/** Yours rather than someone else's: your broadcast, or your camera. */
+/** Your second screen, on your own stage for as long as it is shared. */
+const LOCAL_SECOND = secondView(LOCAL_SPOTLIGHT);
+
+/** Yours rather than someone else's: your broadcast, your second screen, or your camera. */
 const isLocalId = (id: string) => viewOwner(id) === LOCAL_SPOTLIGHT;
 
 export type LayoutMode = 'spotlight' | 'mosaic';
@@ -88,12 +92,16 @@ export interface GridControls {
   hover(target: GridTarget | null, anchor?: DOMRect): void;
   /** Puts their camera on stage, or takes it off if it is there. */
   toggleCamera(identity: string): void;
+  /** Puts their second screen on stage, or takes it off if it is there. */
+  toggleSecond(identity: string): void;
 }
 
-/** What the channel list marks on each person: whose screen and camera are on stage. */
+/** What the channel list marks on each person: whose screens and camera are on stage. */
 export interface StageState {
   watching: string[];
   cameras: string[];
+  /** Whose second screen, beside their first. */
+  seconds: string[];
   localWatched: boolean;
 }
 
@@ -103,6 +111,8 @@ const PREVIEW_WIDTH = 320;
 const PREVIEW_HEIGHT = 180;
 /** The camera button under a hover card's picture, gap included. */
 const CAMERA_BAR_HEIGHT = 44;
+/** Between the two thumbnails of someone sharing two screens (styles.css). */
+const PREVIEW_GAP = 8;
 
 const LAYOUT_KEY = 'zoia.layout';
 const STRIP_HIDDEN_KEY = 'zoia.thumbnailsHidden';
@@ -225,12 +235,12 @@ function pictureCursor(action: PictureAction): string | undefined {
 }
 
 /**
- * One picture on offer: a person's broadcast, or the camera they share beside
- * their screen, which is watched on its own under its own id (ADR 0034).
+ * One picture on offer: a person's broadcast, or the camera or second screen
+ * they share beside it, watched on its own under its own id (ADR 0034, 0058).
  */
 interface View {
   id: string;
-  /** Whose it is: their sound and volume are shared by all their pictures. */
+  /** Whose it is. Their microphone comes with any picture of theirs. */
   owner: string;
   screen: RemoteScreen;
   /** A camera, which plays live in the overview; a screen shows snapshots. */
@@ -240,11 +250,20 @@ interface View {
 function viewsOf(screens: RemoteScreen[]): View[] {
   return screens.flatMap((screen) => {
     const owner = screen.participantIdentity;
-    const main: View = { id: owner, owner, screen, camera: screen.sourceKind === 'camera' };
-    if (!screen.cameraTrack) return [main];
-    return [
-      main,
-      {
+    const views: View[] = [];
+    if (screen.hasMain) {
+      views.push({ id: owner, owner, screen, camera: screen.sourceKind === 'camera' });
+    }
+    if (screen.second) {
+      views.push({
+        id: secondView(owner),
+        owner,
+        camera: false,
+        screen: { ...screen, ...screen.second, cameraTrack: null, micTrack: null, second: null },
+      });
+    }
+    if (screen.cameraTrack) {
+      views.push({
         id: cameraView(owner),
         owner,
         camera: true,
@@ -252,12 +271,14 @@ function viewsOf(screens: RemoteScreen[]): View[] {
           ...screen,
           videoTrack: screen.cameraTrack,
           cameraTrack: null,
+          second: null,
           sourceName: null,
           sourceKind: 'camera',
           simulcast: true,
         },
-      },
-    ];
+      });
+    }
+    return views;
   });
 }
 
@@ -895,6 +916,16 @@ function Thumbnail({
   );
 }
 
+/** Draws your own share as a tile of the stage. */
+type LocalStage = (stage: {
+  active: boolean;
+  toggle: () => void;
+  /** Leave the large view. The player hides it while fullscreen. */
+  onClose?: () => void;
+  /** Whether the footer offers a close too; never for your own broadcast. */
+  closeButton: boolean;
+}) => ReactNode;
+
 export default function RemoteGrid({
   screens,
   local,
@@ -911,14 +942,7 @@ export default function RemoteGrid({
   screens: RemoteScreen[];
   /** Present while this device is broadcasting. */
   local?: {
-    renderStage: (stage: {
-      active: boolean;
-      toggle: () => void;
-      /** Leave the large view. The player hides it while fullscreen. */
-      onClose?: () => void;
-      /** Whether the footer offers a close too; never for your own broadcast. */
-      closeButton: boolean;
-    }) => ReactNode;
+    renderStage: LocalStage;
     track: LocalVideoTrack | null;
     /** `track` is your camera, which you see mirrored. */
     mirrored?: boolean;
@@ -929,6 +953,15 @@ export default function RemoteGrid({
     camera?: LocalVideoTrack | null;
     /** Your camera is all you share, so it is your broadcast itself. */
     cameraIsMain?: boolean;
+    /** False when your second screen outlived the first: only it, and your camera, are left. */
+    hasMain: boolean;
+    /** Your second screen while it is shared (ADR 0058). */
+    second?: {
+      renderStage: LocalStage;
+      track: LocalVideoTrack | null;
+      label: string;
+      onStop: () => void;
+    } | null;
     name: string;
     /** Yours, for your profile picture on your own thumbnail. */
     identity?: string;
@@ -1040,7 +1073,9 @@ export default function RemoteGrid({
   // Which broadcast fills the screen while fullscreen; null otherwise.
   const [fullscreenId, setFullscreenId] = useState<string | null>(null);
 
-  const hasLocal = Boolean(local);
+  // Your main share, and your second screen beside it or left on its own.
+  const hasLocal = Boolean(local?.hasMain);
+  const localSecond = local?.second ?? null;
   // Every picture on offer: a screen and a camera shared together are two.
   const views = viewsOf(screens);
   const viewById = new Map(views.map((view) => [view.id, view]));
@@ -1053,6 +1088,7 @@ export default function RemoteGrid({
     : null;
   const candidates = [
     ...(hasLocal ? [LOCAL_SPOTLIGHT] : []),
+    ...(localSecond ? [LOCAL_SECOND] : []),
     ...(localCameraId === LOCAL_CAMERA ? [LOCAL_CAMERA] : []),
     ...views.map((view) => view.id),
   ];
@@ -1079,7 +1115,7 @@ export default function RemoteGrid({
       return id ? [id] : [];
     }),
   ];
-  // In order of preference: your screen, your camera, the screens chosen (in
+  // In order of preference: your screens, your camera, the screens chosen (in
   // the order they were), then the cameras put on. Your camera alone is your
   // broadcast, so LOCAL_SPOTLIGHT is it then. The spotlight shows the first
   // large unless something was clicked to be (focusId); the mosaic shows them
@@ -1088,6 +1124,7 @@ export default function RemoteGrid({
   const onStage = [
     ...new Set([
       ...(hasLocal ? [LOCAL_SPOTLIGHT] : []),
+      ...(localSecond ? [LOCAL_SECOND] : []),
       ...(localCameraId ? [localCameraId] : []),
       ...livePinned,
       ...liveGridCameras,
@@ -1130,21 +1167,25 @@ export default function RemoteGrid({
   // The small windows: everything on the stage but the large one.
   const pipIds = pipStrip ? onStage.filter((id) => id !== mains[0]) : [];
   // What plays: everything on the stage, large or small. Someone's
-  // microphone with any picture of theirs; the sound of their screen only
-  // with their screen, not their camera alone. Once per person, however many
-  // of their pictures are on screen. Your own is never here, so you never
+  // microphone with any picture of theirs; the sound of each of their screens
+  // only with that screen, not with the other or their camera alone. Once
+  // each, however many of their pictures are on screen. Your own is never here, so you never
   // hear yourself.
   const watchedIds = [...onStage, ...remoteMains].filter((id) => !isLocalId(id));
   const heardOwners = [...new Set(watchedIds.map(viewOwner))];
   const heard = heardOwners.flatMap((owner) => {
-    const screen = viewById.get(owner)?.screen;
+    const screen = screens.find((other) => other.participantIdentity === owner);
     if (!screen) return [];
-    const tracks = watchedIds.includes(owner)
-      ? [screen.audioTrack, screen.micTrack]
-      : [screen.micTrack];
-    return tracks.flatMap((track) =>
-      track ? [{ owner, track, mic: track === screen.micTrack }] : [],
-    );
+    const second = secondView(owner);
+    return [
+      { view: owner, track: watchedIds.includes(owner) ? screen.audioTrack : null, mic: false },
+      { view: owner, track: screen.micTrack, mic: true },
+      {
+        view: second,
+        track: watchedIds.includes(second) ? (screen.second?.audioTrack ?? null) : null,
+        mic: false,
+      },
+    ].flatMap(({ track, ...rest }) => (track ? [{ ...rest, owner, track }] : []));
   });
   // Whose microphone this viewer turned on. Everyone's starts off, each time:
   // a room of open microphones playing at once is not something to walk
@@ -1168,7 +1209,13 @@ export default function RemoteGrid({
   // The broadcast whose thumbnail is showing beside the channel list.
   const [hovered, setHovered] = useState<{ id: string; anchor: DOMRect } | null>(null);
   const hoverCloseRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const idFor = (target: GridTarget) => (target.isLocal ? LOCAL_SPOTLIGHT : target.identity);
+  // Someone whose second screen outlived the first is found by their row all
+  // the same: it is then what they share.
+  const idFor = (target: GridTarget) => {
+    const id = target.isLocal ? LOCAL_SPOTLIGHT : target.identity;
+    const second = secondView(id);
+    return !candidates.includes(id) && candidates.includes(second) ? second : id;
+  };
   const keepHover = () => {
     if (hoverCloseRef.current) clearTimeout(hoverCloseRef.current);
     hoverCloseRef.current = null;
@@ -1206,7 +1253,8 @@ export default function RemoteGrid({
   // layer.
   const flowing = new Set([...(pipShown ? pipIds : [])]);
   const pausedKey = (remoteThumbKey ? remoteThumbKey.split('|') : [])
-    .filter((id) => id !== hovered?.id)
+    // The hover card shows both of someone's screens.
+    .filter((id) => id !== hovered?.id && !(hovered && id === secondView(hovered.id)))
     .filter((id) => !capturing.has(id) && !flowing.has(id))
     .join('|');
   useEffect(() => {
@@ -1321,7 +1369,7 @@ export default function RemoteGrid({
 
   /** Choosing to hear something means hearing it, whatever it was left at. */
   function ensureAudible(view: string) {
-    const id = viewOwner(view);
+    const id = soundOf(view);
     setAudio((current) => {
       const setting = current[id];
       if (!setting?.muted && (setting?.volume ?? DEFAULT_VOLUME) > 0) return current;
@@ -1376,6 +1424,14 @@ export default function RemoteGrid({
     ensureAudible(identity);
   }
 
+  /** Puts someone's second screen on the stage beside the first, or takes it off. */
+  function toggleSecondOf(identity: string) {
+    const id = secondView(identity);
+    if (livePinned.includes(id)) return stopWatching(id);
+    watch(id);
+    onShow?.();
+  }
+
   function pictureActionFor(id: string): PictureAction {
     // The spotlight always shows one large; a click there changes nothing.
     if (focused === id) return mode === 'mosaic' ? 'shrink' : null;
@@ -1389,9 +1445,10 @@ export default function RemoteGrid({
     else if (action === 'enlarge') setFocusId(id);
   }
 
-  // Sound is per person: muting someone's camera mutes their screen too.
+  // Sound is per person: muting someone's camera mutes their screen too. Only
+  // a second screen answers for itself.
   function updateAudio(view: string, nextSetting: AudioSetting) {
-    const id = viewOwner(view);
+    const id = soundOf(view);
     setAudio((current) => {
       const next = { ...current, [id]: nextSetting };
       store(AUDIO_KEY, JSON.stringify(next));
@@ -1414,7 +1471,7 @@ export default function RemoteGrid({
   }
 
   function audioFor(view: string): AudioSetting {
-    return audio[viewOwner(view)] ?? { volume: DEFAULT_VOLUME, muted: false };
+    return audio[soundOf(view)] ?? { volume: DEFAULT_VOLUME, muted: false };
   }
 
   useImperativeHandle(controlRef, () => ({
@@ -1428,6 +1485,7 @@ export default function RemoteGrid({
     // grid shows once nothing is enlarged. Again, and it leaves the grid, and
     // the large view too if it was there.
     toggleCamera: (identity) => toggleCameraOf(identity),
+    toggleSecond: (identity) => toggleSecondOf(identity),
   }));
 
   // The channel list marks people, not pictures: whose screen is watched, and
@@ -1437,10 +1495,16 @@ export default function RemoteGrid({
     [...new Set(remotePinned.filter((id) => !viewById.get(id)?.camera).map(viewOwner))],
     [...(localCameraId && local?.identity ? [local.identity] : []), ...cameraOwners],
     livePinned.includes(LOCAL_SPOTLIGHT),
+    remotePinned.filter(isSecondView).map(viewOwner),
   ]);
   useEffect(() => {
-    const [watching, cameras, localWatched] = JSON.parse(stageKey) as [string[], string[], boolean];
-    onStageChange?.({ watching, cameras, localWatched });
+    const [watching, cameras, localWatched, seconds] = JSON.parse(stageKey) as [
+      string[],
+      string[],
+      boolean,
+      string[],
+    ];
+    onStageChange?.({ watching, cameras, localWatched, seconds });
   }, [stageKey, onStageChange]);
 
   const hoverPreview = hovered ? renderPreview(hovered.id, hovered.anchor) : null;
@@ -1461,7 +1525,14 @@ export default function RemoteGrid({
     // collapsed list this card is the only place it is.
     const owner = viewOwner(id);
     const hasCamera = !isLocalId(id) && cameraIdOf(owner) !== null;
-    const height = PREVIEW_HEIGHT + (hasCamera ? CAMERA_BAR_HEIGHT : 0);
+    // Two screens are two thumbnails, one under the other, so what each shows
+    // can be seen before choosing.
+    const second = secondView(id);
+    const hasSecond = candidates.includes(second);
+    const height =
+      PREVIEW_HEIGHT * (hasSecond ? 2 : 1) +
+      (hasSecond ? PREVIEW_GAP : 0) +
+      (hasCamera ? CAMERA_BAR_HEIGHT : 0);
     const top = Math.min(
       Math.max(8, anchor.top + anchor.height / 2 - height / 2),
       window.innerHeight - height - 8,
@@ -1478,6 +1549,7 @@ export default function RemoteGrid({
         onMouseLeave={releaseHover}
       >
         {children}
+        {hasSecond && renderHoverThumb(second)}
         {hasCamera && (
           <button
             className={`member-preview-camera${cameraShown ? ' active' : ''}`}
@@ -1493,36 +1565,40 @@ export default function RemoteGrid({
         )}
       </div>
     );
-    if (id === LOCAL_SPOTLIGHT) {
-      if (!local) return null;
-      return frame(
+    const thumb = renderHoverThumb(id);
+    return thumb ? frame(thumb) : null;
+  }
+
+  function renderHoverThumb(id: string): ReactNode {
+    if (isLocalId(id)) {
+      const mine = id === LOCAL_SECOND ? localSecond : local;
+      if (!local || !mine) return null;
+      return (
         <Thumbnail
           name={local.name}
           identity={local.identity}
-          label={t('grid.yourBroadcast')}
-          liveVideo={local.track}
-          mirrored={local.mirrored}
+          label={id === LOCAL_SECOND ? localSecond!.label : t('grid.yourBroadcast')}
+          liveVideo={mine.track}
+          mirrored={id === LOCAL_SPOTLIGHT && local.mirrored}
           onWatch={() => show(id)}
-          onStop={local.onStop}
+          onStop={mine.onStop}
           preview={{ on: local.showPreview, onToggle: local.onTogglePreview }}
-        />,
+        />
       );
     }
     const screen = viewById.get(id)?.screen;
     if (!screen) {
       const pending = loadingBroadcasts.find((broadcast) => broadcast.identity === id);
-      return pending
-        ? frame(
-            <Thumbnail
-              name={pending.name}
-              identity={pending.identity}
-              label={t('common.loading')}
-              loading
-            />,
-          )
-        : null;
+      return pending ? (
+        <Thumbnail
+          name={pending.name}
+          identity={pending.identity}
+          label={t('common.loading')}
+          loading
+        />
+      ) : null;
     }
-    return frame(
+    return (
       <Thumbnail
         name={screen.participantName}
         identity={screen.participantIdentity}
@@ -1534,7 +1610,7 @@ export default function RemoteGrid({
         // The mosaic has room for another tile, so clicking is the way to see
         // it alongside; the spotlight has one, so a small window instead.
         onTogglePeek={pipStrip ? () => toggleSmallWindow(id) : undefined}
-      />,
+      />
     );
   }
 
@@ -1555,18 +1631,19 @@ export default function RemoteGrid({
         />
       );
     }
-    if (id === LOCAL_SPOTLIGHT) {
-      if (!local) return null;
+    if (id === LOCAL_SPOTLIGHT || id === LOCAL_SECOND) {
+      const mine = id === LOCAL_SECOND ? localSecond : local;
+      if (!local || !mine) return null;
       return (
         <Thumbnail
           key={id}
           name={local.name}
           identity={local.identity}
-          label={t('grid.yourBroadcast')}
-          liveVideo={local.track}
-          mirrored={local.mirrored}
+          label={id === LOCAL_SECOND ? localSecond!.label : t('grid.yourBroadcast')}
+          liveVideo={mine.track}
+          mirrored={id === LOCAL_SPOTLIGHT && local.mirrored}
           onWatch={() => watch(id)}
-          onStop={local.onStop}
+          onStop={mine.onStop}
           preview={{ on: local.showPreview, onToggle: local.onTogglePreview }}
         />
       );
@@ -1690,12 +1767,12 @@ export default function RemoteGrid({
         />
       );
     }
-    if (id === LOCAL_SPOTLIGHT) {
+    if (id === LOCAL_SPOTLIGHT || id === LOCAL_SECOND) {
       // Your own broadcast is on your stage for as long as it is on, so it
       // has no close: a click only enlarges it or brings the mosaic back.
       return (
         <div className="local-slot">
-          {local?.renderStage({
+          {(id === LOCAL_SECOND ? localSecond : local)?.renderStage({
             active: fullscreen.isFullscreen,
             toggle,
             onClose: pictureActionFor(id) ? () => clickPicture(id) : undefined,
@@ -1900,12 +1977,13 @@ export default function RemoteGrid({
       >
         {mainsView}
 
-        {/* Every sound plays here, once per person: what they share and their
-            microphone, at their volume; the microphone only once turned on.
+        {/* Every sound plays here, once: what someone shares and their
+            microphone, at their volume, and their second screen at its own;
+            the microphone only once turned on.
             Keyed by track so a tile moving between layouts does not restart
             it. */}
-        {heard.map(({ owner, track, mic }, index) => {
-          const setting = audioFor(owner);
+        {heard.map(({ view, owner, track, mic }, index) => {
+          const setting = audioFor(view);
           return (
             <ListenAudio
               key={track.sid ?? `${owner}:${index}`}
