@@ -1,3 +1,4 @@
+import type { SourceKind } from '../livekit/views';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useCameraDevices } from '../livekit/useCamera';
@@ -5,15 +6,23 @@ import type { CameraBackground } from '../livekit/camera-background';
 import BackgroundPicker, { backgroundLabel } from './BackgroundPicker';
 import { useT } from '../i18n';
 
-/** Your screen share, for its row in the live card. */
-export interface SidebarLive {
+/** A screen you share, for its row in the live card. */
+export interface SidebarScreen {
   /** The window or screen's name, when known. */
   source: string | null;
+  /** A whole monitor or one window; null while that is not known. */
+  kind: SourceKind | null;
   /** When it went live, in ms since the epoch; kept across a switch. */
   since: number | null;
-  watching: number;
+  /** What encodes it, where that was a choice; null where there is none. */
+  encoder: 'GPU' | 'CPU' | null;
   onStop: () => void;
   onSwitch: () => void;
+}
+
+/** Your first screen, which is what viewers are counted for. */
+export interface SidebarLive extends SidebarScreen {
+  watching: number;
 }
 
 /** Your camera while it is on, for its row in the live card. */
@@ -29,25 +38,36 @@ export interface SidebarCamera {
 
 /**
  * What you are sharing, said in words, in one card above the share buttons:
- * since when, who is watching, and a row each for the screen and the camera,
- * with the buttons that stop or change that one alone (ADR 0034 keeps them
- * apart). Both on, a last button stops everything. Stopping is never more
+ * since when, who is watching, and a row each for the screens and the camera,
+ * with the buttons that stop or change that one alone (ADR 0034 and 0058 keep
+ * them apart). With one screen up, a button adds the second. With more than
+ * one thing on, a last button stops everything. Stopping is never more
  * than one obvious click away. The camera's settings menu changes its
  * background and device without turning it off (ADR 0053).
  */
 export default function LiveCard({
   screen,
+  second,
+  watching,
   camera,
+  onAddSecond,
   onStopAll,
 }: {
-  screen: SidebarLive | null;
+  screen: SidebarScreen | null;
+  /** The second screen, shared beside the first. */
+  second: SidebarScreen | null;
+  watching: number;
+  /** Starts a second screen; absent while one cannot be started. */
+  onAddSecond?: () => void;
   camera: SidebarCamera | null;
   onStopAll: () => void;
 }) {
   const t = useT();
-  const since = earliest(screen?.since ?? null, camera?.since ?? null);
+  const since = [screen?.since, second?.since, camera?.since]
+    .map((at) => at ?? null)
+    .reduce(earliest);
   const now = useClock(since);
-  if (!screen && !camera) return null;
+  if (!screen && !second && !camera) return null;
 
   return (
     <section className="live-card" aria-label={t('player.youreLive')}>
@@ -57,53 +77,72 @@ export default function LiveCard({
         {since !== null && <span className="live-card-time">{elapsed(now - since)}</span>}
       </div>
       {/* Who is watching is known for the screen: viewers name it, not the camera. */}
-      {screen && (
+      {(screen || second) && (
         <span className="live-card-watching">
-          {screen.watching === 0
+          {watching === 0
             ? t('live.watchingNone')
-            : screen.watching === 1
+            : watching === 1
               ? t('live.watchingOne')
-              : t('live.watching', { count: screen.watching })}
+              : t('live.watching', { count: watching })}
         </span>
       )}
 
-      {screen && (
-        <div className="live-card-row">
-          <IconScreen />
-          <span className="live-card-row-text">
-            <b>{t('live.screenRow')}</b>
-            <span className="live-card-source" title={screen.source ?? undefined}>
-              {screen.source ?? t('live.screen')}
-            </span>
-          </span>
-          <button
-            className="icon-button live-card-switch"
-            onClick={screen.onSwitch}
-            title={t('player.switchTitle')}
-            aria-label={t('player.switch')}
-          >
-            <IconSwitchArrows />
-          </button>
-          <button
-            className="icon-button live-card-stop square"
-            onClick={screen.onStop}
-            title={t('live.stopScreen')}
-            aria-label={t('live.stopScreen')}
-          >
-            <IconStopSquare />
-          </button>
-        </div>
-      )}
+      {screen && <ScreenRow screen={screen} />}
+      {second && <ScreenRow screen={second} />}
 
       {camera && <CameraRow camera={camera} />}
 
-      {screen && camera && (
+      {screen && !second && onAddSecond && (
+        <button className="live-card-add" onClick={onAddSecond}>
+          <IconPlus />
+          {t('live.addSecond')}
+        </button>
+      )}
+
+      {[screen, second, camera].filter(Boolean).length > 1 && (
         <button className="live-card-stop-all" onClick={onStopAll}>
           <IconStopSquare />
           {t('live.stopAll')}
         </button>
       )}
     </section>
+  );
+}
+
+/** What is shared comes first, by its own name: with two, that is what tells them apart. */
+function ScreenRow({ screen }: { screen: SidebarScreen }) {
+  const t = useT();
+  const name = screen.source ?? t('live.screen');
+  const stop = t('live.stopNamed', { name });
+  return (
+    <div className="live-card-row">
+      {screen.kind === 'window' ? <IconWindow /> : <IconScreen />}
+      <span className="live-card-row-text">
+        <b className="live-card-name" title={name}>
+          {name}
+        </b>
+        <span className="live-card-source">
+          {t(screen.kind === 'window' ? 'live.kindWindow' : 'live.kindScreen')}
+          {screen.encoder && <span className="live-card-encoder">{screen.encoder}</span>}
+        </span>
+      </span>
+      <button
+        className="icon-button live-card-switch"
+        onClick={screen.onSwitch}
+        title={t('player.switchTitle')}
+        aria-label={t('player.switch')}
+      >
+        <IconSwitchArrows />
+      </button>
+      <button
+        className="icon-button live-card-stop square"
+        onClick={screen.onStop}
+        title={stop}
+        aria-label={stop}
+      >
+        <IconStopSquare />
+      </button>
+    </div>
   );
 }
 
@@ -274,6 +313,22 @@ const stroke = {
   strokeLinejoin: 'round' as const,
 };
 
+function IconWindow() {
+  return (
+    <svg
+      className="live-card-row-icon"
+      viewBox="0 0 24 24"
+      width="16"
+      height="16"
+      aria-hidden="true"
+      {...stroke}
+    >
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M3 9h18" />
+    </svg>
+  );
+}
+
 function IconScreen() {
   return (
     <svg
@@ -310,6 +365,14 @@ function IconStopSquare() {
   return (
     <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
       <rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" />
+    </svg>
+  );
+}
+
+function IconPlus() {
+  return (
+    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" {...stroke}>
+      <path d="M12 5v14M5 12h14" />
     </svg>
   );
 }

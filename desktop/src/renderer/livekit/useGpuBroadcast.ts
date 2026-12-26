@@ -22,7 +22,10 @@ import { captureBorderEnabled } from '../capture-border';
 
 export type GpuBroadcastState = 'idle' | 'starting' | 'live';
 
-export function useGpuBroadcast() {
+export function useGpuBroadcast(
+  /** Gives the stage back, unless a camera or a second screen still uses it. */
+  releaseStage: () => Promise<void>,
+) {
   const [state, setState] = useState<GpuBroadcastState>('idle');
   const [status, setStatus] = useState<EncoderStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -73,17 +76,17 @@ export function useGpuBroadcast() {
             activeRef.current = false;
             setState('idle');
             if (next.error) setError(next.error);
-            void window.zoia.stage.release().catch(() => {});
+            void releaseStage();
           })();
           return;
         }
         activeRef.current = false;
         setState('idle');
         if (next.error) setError(next.error);
-        void window.zoia.stage.release().catch(() => {});
+        void releaseStage();
       }
     });
-  }, []);
+  }, [releaseStage]);
 
   const stop = useCallback(async () => {
     attemptRef.current += 1;

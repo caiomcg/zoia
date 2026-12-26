@@ -100,6 +100,8 @@ export const en = {
   'sidebar.watchingYou': 'Watching your screen',
   'sidebar.showCamera': 'Show {name}’s camera',
   'sidebar.hideCamera': 'Hide {name}’s camera',
+  'sidebar.showSecond': 'Show {name}’s second screen',
+  'sidebar.hideSecond': 'Hide {name}’s second screen',
   'sidebar.watchLive': 'Watch {name}. Hover to preview.',
   'sidebar.previewLive': '{name} is live',
   'sidebar.previewNone': 'No picture yet',
@@ -423,9 +425,12 @@ export const en = {
   'live.watchingNone': 'Nobody watching yet',
   'live.watchingOne': '1 watching',
   'live.watching': '{count} watching',
-  'live.screenRow': 'Screen',
-  'live.stopScreen': 'Stop screen',
+  'live.kindScreen': 'Entire screen',
+  'live.kindWindow': 'Window',
+  'live.stopNamed': 'Stop {name}',
   'live.stopAll': 'Stop all',
+  'live.secondRow': 'Second screen',
+  'live.addSecond': 'Share another screen',
   'player.gpuTitle': 'Sharing your screen',
   'player.gpuBody':
     'Encoded on the GPU and sent straight to the server, so there is no local preview. Viewers see it as normal.',
@@ -501,6 +506,9 @@ export const en = {
     'That window’s audio could not be identified, so it is being shared silently.',
   'room.screenNoAudio': 'Sharing a screen sends no audio. Share a window to send that app’s sound.',
   'room.audioFailed': 'Audio capture failed for this window: {error}',
+  'room.secondSoundShared': 'This screen goes out without sound: your other one already sends it.',
+  'room.secondOnCpu':
+    'The graphics card did not take this screen, so the processor is encoding it.',
   'room.macNoAudio':
     'On macOS the system audio could not be captured, so this is being shared silently.',
   'room.macSystemAudio':
@@ -520,6 +528,11 @@ export const en = {
   'picker.windows': 'Windows',
   'picker.none': 'No matching sources.',
   'picker.quality': 'Quality',
+  'picker.titleSecond': 'Share another screen',
+  'picker.encoder': 'Encode with',
+  'picker.encoderGpu': 'Graphics card (GPU)',
+  'picker.encoderCpu': 'Processor (CPU)',
+  'picker.encoderOneOnly': 'On this graphics card only one screen can use the GPU.',
   'picker.audioUnavailable': 'audio unavailable',
   'picker.gameTip':
     'Game not showing up? Games in exclusive fullscreen minimize on Alt+Tab. Play in {borderless} mode, or share your entire {screen} above.',
@@ -1049,7 +1062,7 @@ export const en = {
   'broadcast.beta': 'Beta',
   'broadcast.unavailable': 'Unavailable',
   'broadcast.hardwareHelp':
-    'Your graphics card encodes the video, which frees the CPU. If Zoia freezes or the encoder fails, turn this off.',
+    'Your graphics card encodes the video, which frees the CPU. If Zoia freezes or the encoder fails, turn this off. You can also choose for each screen as you share it.',
   'general.app': 'App',
   'general.developer': 'Developer',
   'general.devTools': 'Developer tools',

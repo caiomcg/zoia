@@ -10,20 +10,24 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type Participant,
   type RemoteParticipant,
-  AudioPresets,
+  type TrackPublication,
   DisconnectReason,
   LocalAudioTrack,
   LocalVideoTrack,
   Room,
   RoomEvent,
-  ScreenSharePresets,
   Track,
   VideoPresets,
   VideoQuality,
   type RemoteTrack,
   type RemoteVideoTrack,
 } from 'livekit-client';
-import type { QualityPreset, SourceInfo, TokenResult } from '../../shared/ipc';
+import {
+  MAIN_SHARE,
+  type QualityPreset,
+  type SourceInfo,
+  type TokenResult,
+} from '../../shared/ipc';
 import { isLeagueClient, isLeagueGame, isLeagueSource } from '../../shared/league';
 import {
   audioStatsLogger,
@@ -36,15 +40,31 @@ import { NO_BACKGROUND, type CameraBackground } from './camera-background';
 import { applyBackground } from './background-effect';
 import { AVATAR_ATTRIBUTE, avatarVersion } from '../avatars';
 import { createNativeVideo, type NativeVideo } from './native-video';
+import { replacementWindow } from './replacement-window';
+import {
+  DEFAULT_SEND_AUDIO,
+  SCREEN_AUDIO_OPTIONS,
+  captureDisplay,
+  isMac,
+  nativeTargetOf,
+  screenVideoOptions,
+  type SendAudio,
+} from './screen-publish';
+import { isSending, setUplinkUser } from './uplink-share';
+import { useSecondScreen } from './useSecondScreen';
+import {
+  cameraView,
+  isCameraTrack,
+  isSecondTrack,
+  readLabels,
+  secondView,
+  writeLabels,
+  type SourceKind,
+  type SourceLabel,
+} from './views';
 import { tNow } from '../i18n';
 import { inVoice, isDeafened, isVoiceMicrophone } from '../voice/voice-room';
 import type { VoiceTrack } from '../voice/VoiceAudio';
-
-/**
- * macOS shares differently: audio from ScreenCaptureKit's loopback and a
- * single, hardware-encoded video layer. See startBroadcast.
- */
-const isMac = window.zoia.app.platform === 'darwin';
 
 /**
  * The identity suffix a hardware-encoded broadcast publishes under. Must match
@@ -59,67 +79,6 @@ function ownerIdentity(identity: string): string {
 }
 
 /**
- * A game launcher commonly destroys its client window and creates a second
- * window for the game. Chromium reports the first capture track as `ended`
- * even though sharing should continue. Give the replacement window time to
- * appear before treating that event as an actual stop.
- *
- * Only a window that appeared after the share started counts. Closing one
- * browser window used to hand the broadcast to another the same browser
- * already had open — same process — so closing what you shared never ended
- * the share.
- */
-async function replacementWindow(
-  original: SourceInfo,
-  known: ReadonlySet<string>,
-): Promise<SourceInfo | null> {
-  const originalName = original.name.trim().toLocaleLowerCase();
-  const leagueSource = isLeagueSource(original) || /league|riot/.test(originalName);
-
-  // Every close waits out this whole window unless a replacement turns up,
-  // so it stays short: a launcher opens the game about as it closes itself.
-  const deadline = Date.now() + 1500;
-  while (Date.now() < deadline) {
-    const sources = await window.zoia.sources.windows().catch(() => []);
-    const replacement = sources.find((candidate) => {
-      if (candidate.kind !== 'window' || candidate.id === original.id) return false;
-
-      const name = candidate.name.trim().toLocaleLowerCase();
-      // The HWND changes during the LoL client -> game handoff, and the game
-      // can also have a different PID. Its window title still identifies it.
-      if (leagueSource && (isLeagueSource(candidate) || /league|riot/.test(name))) return true;
-      if (known.has(candidate.id)) return false;
-      // For ordinary applications, prefer the same process or title. This
-      // also handles apps that recreate their main window during an update.
-      return (
-        (original.processId !== null && candidate.processId === original.processId) ||
-        name === originalName
-      );
-    });
-    if (replacement) return replacement;
-
-    await new Promise<void>((resolve) => setTimeout(resolve, 250));
-  }
-  return null;
-}
-
-/**
- * A person sharing a screen and a camera offers two pictures, watched apart:
- * the screen under their own identity, the camera under this one (ADR 0034).
- * Pausing and quality are set per picture; subscription and sound per person.
- */
-export const CAMERA_VIEW = '#camera';
-
-export function cameraView(owner: string): string {
-  return `${owner}${CAMERA_VIEW}`;
-}
-
-/** The person a picture belongs to. */
-export function viewOwner(view: string): string {
-  return view.endsWith(CAMERA_VIEW) ? view.slice(0, -CAMERA_VIEW.length) : view;
-}
-
-/**
  * Whether this person is sharing a screen, from either path: their own
  * participant (anything but the camera) or their hardware ingress. Their
  * camera is then a picture of its own, beside the screen.
@@ -128,15 +87,58 @@ function sharesScreen(room: Room, owner: string): boolean {
   const ingress = room.remoteParticipants.get(`${owner}${WHIP_SUFFIX}`);
   if (ingress && ingress.videoTrackPublications.size > 0) return true;
   const human = room.remoteParticipants.get(owner);
-  return [...(human?.videoTrackPublications.values() ?? [])].some(
-    (pub) => pub.source !== Track.Source.Camera,
+  return [...(human?.videoTrackPublications.values() ?? [])].some((pub) => !isCameraTrack(pub));
+}
+
+/** Their camera's track, if it is on: never a second screen, which is sent as one. */
+function cameraOf<T extends TrackPublication>(
+  person: { videoTrackPublications: ReadonlyMap<string, T> } | undefined,
+): T | undefined {
+  return [...(person?.videoTrackPublications.values() ?? [])].find(isCameraTrack);
+}
+
+/** Whether this person's own participant publishes their second screen (ADR 0058). */
+function sharesSecond(room: Room, owner: string): boolean {
+  const human = room.remoteParticipants.get(owner);
+  return [...(human?.videoTrackPublications.values() ?? [])].some(isSecondTrack);
+}
+
+/**
+ * Whether both of this person's screens are up, seen from anywhere: the second
+ * alone is simply their screen, and needs no way of its own to be opened.
+ */
+function sharesBothScreens(room: Room, person: Participant): boolean {
+  const screens = [...person.videoTrackPublications.values()].filter((pub) => !isCameraTrack(pub));
+  const ingress = room.remoteParticipants.get(`${person.identity}${WHIP_SUFFIX}`);
+  return (
+    screens.some(isSecondTrack) &&
+    (screens.some((pub) => !isSecondTrack(pub)) || (ingress?.videoTrackPublications.size ?? 0) > 0)
   );
+}
+
+/** Whether this person shares a first screen, from either path. */
+function sharesMain(room: Room, owner: string): boolean {
+  const ingress = room.remoteParticipants.get(`${owner}${WHIP_SUFFIX}`);
+  if (ingress && ingress.videoTrackPublications.size > 0) return true;
+  const human = room.remoteParticipants.get(owner);
+  return [...(human?.videoTrackPublications.values() ?? [])].some(
+    (pub) => !isCameraTrack(pub) && !isSecondTrack(pub),
+  );
+}
+
+/** Every picture this person offers, by the ids the grid watches and pauses them by. */
+function viewsOffered(room: Room, owner: string): string[] {
+  const second = sharesSecond(room, owner);
+  return [
+    ...(sharesMain(room, owner) || !second ? [owner] : []),
+    ...(hasSeparateCamera(room, owner) ? [cameraView(owner)] : []),
+    ...(second ? [secondView(owner)] : []),
+  ];
 }
 
 /** Whether this person's camera is a picture of its own, beside their screen. */
 function hasSeparateCamera(room: Room, owner: string): boolean {
-  const camera = room.remoteParticipants.get(owner)?.getTrackPublication(Track.Source.Camera);
-  return Boolean(camera) && sharesScreen(room, owner);
+  return Boolean(cameraOf(room.remoteParticipants.get(owner))) && sharesScreen(room, owner);
 }
 
 function applyRemoteMediaSettings(
@@ -177,8 +179,9 @@ function applyRemoteMediaSettings(
     const subscribed = selected.has(identity);
     const separateCamera = participant.identity === identity && sharesScreen(room, identity);
     for (const publication of participant.videoTrackPublications.values()) {
-      const view =
-        separateCamera && publication.source === Track.Source.Camera
+      const view = isSecondTrack(publication)
+        ? secondView(identity)
+        : separateCamera && isCameraTrack(publication)
           ? cameraView(identity)
           : identity;
       const quality = focused && !focused.has(view) ? VideoQuality.LOW : VideoQuality.HIGH;
@@ -218,17 +221,23 @@ export interface RemoteScreen {
   /** Their microphone, heard whenever their broadcast is. */
   micTrack: RemoteTrack | null;
   sourceName: string | null;
-  sourceKind: 'screen' | 'window' | 'camera' | null;
+  sourceKind: SourceKind | null;
   /** False for a WHIP (hardware) broadcast: one layer, so quality cannot change. */
   simulcast: boolean;
+  /** The second screen they share beside the first, watched on its own (ADR 0058). */
+  second: {
+    videoTrack: RemoteTrack;
+    audioTrack: RemoteTrack | null;
+    sourceName: string | null;
+    sourceKind: SourceKind | null;
+    simulcast: boolean;
+  } | null;
+  /**
+   * The person's one main picture is on offer: false when the second screen
+   * outlived the first, which leaves nothing under their own identity.
+   */
+  hasMain: boolean;
 }
-
-/**
- * The one extra layer every in-app broadcast sends. Thumbnails and the "low"
- * quality setting take it; without it there is only the full stream, and
- * asking for a lower quality does nothing. Costs the broadcaster ~400 kbps.
- */
-const LOW_LAYER = [ScreenSharePresets.h360fps15];
 
 /**
  * Read from the live RTP sender rather than inferred from GPU feature flags:
@@ -358,6 +367,8 @@ export interface RoomMember {
   isBroadcasting: boolean;
   /** Sharing a screen: what their row in the list opens. */
   sharesScreen: boolean;
+  /** Sharing two screens: the second has its own button on their row (ADR 0058). */
+  sharesBothScreens: boolean;
   /** Camera on: opened apart, from the camera button on their row (ADR 0034). */
   hasCamera: boolean;
   /**
@@ -381,31 +392,7 @@ export interface RoomMember {
 /** Must match BOT_ATTRIBUTE in server/src/token.js. */
 const BOT_ATTRIBUTE = 'zoia.bot';
 
-function broadcastMetadata(participant: Participant): {
-  sourceName: string | null;
-  sourceKind: 'screen' | 'window' | 'camera' | null;
-} {
-  try {
-    const value = JSON.parse(participant.metadata || '') as {
-      sourceName?: unknown;
-      sourceKind?: unknown;
-    };
-    return {
-      sourceName:
-        typeof value.sourceName === 'string' && value.sourceName ? value.sourceName : null,
-      sourceKind:
-        value.sourceKind === 'screen' ||
-        value.sourceKind === 'window' ||
-        value.sourceKind === 'camera'
-          ? value.sourceKind
-          : null,
-    };
-  } catch {
-    return { sourceName: null, sourceKind: null };
-  }
-}
-
-function sourceLabel(sourceName: string | null, sourceKind: string | null): string | null {
+function sourceLabel({ sourceName, sourceKind }: SourceLabel): string | null {
   // A camera sends no name: each viewer calls it "Camera" in their own language.
   if (!sourceName) return sourceKind === 'camera' ? tNow('grid.source.camera') : null;
   if (sourceKind === 'window') return tNow('grid.sourceWindow', { name: sourceName });
@@ -483,16 +470,6 @@ async function samplePublishStats(
     limitation: top.qualityLimitationReason ?? 'none',
   });
 }
-
-export interface SendAudio {
-  volume: number;
-  muted: boolean;
-}
-
-const DEFAULT_SEND_AUDIO: SendAudio = { volume: 1, muted: false };
-
-/** The label a camera shared on its own carries. */
-const CAMERA_METADATA = JSON.stringify({ sourceName: null, sourceKind: 'camera' });
 
 /** How long the watch list must hold still before it is announced. */
 const WATCHING_SETTLE_MS = 1500;
@@ -612,13 +589,12 @@ export function useRoom() {
     announceTimerRef.current = setTimeout(() => {
       announceTimerRef.current = null;
       if (roomRef.current !== room) return;
-      // Someone is watched while any picture of theirs is flowing: the screen,
-      // or the camera beside it.
+      // Someone is watched while any picture of theirs is flowing: either
+      // screen, or the camera beside them.
       const paused = pausedRemoteIdsRef.current;
       const pausedOwners = new Set(
-        [...selectedRemoteIdsRef.current].filter(
-          (owner) =>
-            paused.has(owner) && (!hasSeparateCamera(room, owner) || paused.has(cameraView(owner))),
+        [...selectedRemoteIdsRef.current].filter((owner) =>
+          viewsOffered(room, owner).every((view) => paused.has(view)),
         ),
       );
       const value = watchingValue(selectedRemoteIdsRef.current, pausedOwners);
@@ -691,6 +667,62 @@ export function useRoom() {
   const screenActiveRef = useRef(false);
   const gpuScreenRef = useRef(false);
   const screenActive = useCallback(() => screenActiveRef.current || gpuScreenRef.current, []);
+  // Whose sound the hardware path sends, which this hook does not see either.
+  const gpuScreenProcessRef = useRef<number | null>(null);
+  // The process whose sound the first screen sends, on this hook's own path.
+  const mainProcessRef = useRef<number | null>(null);
+  const [nativeLive, setNativeLive] = useState(false);
+  // What the first screen shows, as viewers are told it: a title that moves
+  // on or a window it was handed over to included.
+  const [mainLabel, setMainLabel] = useState<SourceLabel | null>(null);
+  // What the live share was started on, kept while it restarts on a new window.
+  const onGpuRef = useRef(false);
+
+  // What each screen shows, for the names viewers see. One piece of metadata
+  // carries both, so each change writes the whole of it again (views.ts).
+  const labelsRef = useRef<{ main: SourceLabel | null; second: SourceLabel | null }>({
+    main: null,
+    second: null,
+  });
+  const writeRoomLabels = useCallback(async () => {
+    await roomRef.current?.localParticipant.setMetadata(
+      writeLabels({ ...labelsRef.current, camera: cameraRef.current !== null }),
+    );
+  }, []);
+  const secondActiveRef = useRef<() => boolean>(() => false);
+  // Reached from handlers made before the hook below exists.
+  const stopSecondRef = useRef<() => Promise<void>>(async () => {});
+
+  /**
+   * Gives the stage back once a share has stopped, unless another still uses
+   * it: the release revokes publishing for the whole person.
+   */
+  const releaseStage = useCallback(async () => {
+    if (cameraRef.current || screenActiveRef.current || secondActiveRef.current()) return;
+    await window.zoia.stage.release().catch(() => {});
+  }, []);
+
+  const second = useSecondScreen({
+    roomRef,
+    onLabel: useCallback(
+      async (label: SourceLabel | null) => {
+        labelsRef.current.second = label;
+        await writeRoomLabels();
+      },
+      [writeRoomLabels],
+    ),
+    soundTaken: useCallback(
+      () => mainProcessRef.current ?? (gpuScreenRef.current ? gpuScreenProcessRef.current : null),
+      [],
+    ),
+    releaseStage: useCallback(async () => {
+      // The hardware path's screen still has the stage; App gives that back.
+      if (!gpuScreenRef.current) await releaseStage();
+    }, [releaseStage]),
+  });
+  const { start: startSecondScreen, audioProcess: secondAudioProcess } = second;
+  secondActiveRef.current = second.isActive;
+  stopSecondRef.current = second.stop;
 
   const findRemoteScreens = useCallback((room: Room): RemoteScreen[] => {
     // The hardware path publishes over WHIP, which joins as its own
@@ -729,37 +761,40 @@ export function useRoom() {
         (pub) => pub.track,
       );
       const humanVideo = [...(human?.videoTrackPublications.values() ?? [])].find(
-        (pub) => pub.track && pub.source !== Track.Source.Camera,
+        (pub) => pub.track && !isCameraTrack(pub) && !isSecondTrack(pub),
       );
       const humanAudio = [...(human?.audioTrackPublications.values() ?? [])].find(
-        (pub) => pub.track && pub.source !== Track.Source.Microphone,
+        (pub) => pub.track && pub.source !== Track.Source.Microphone && !isSecondTrack(pub),
       );
-      const camera = human?.getTrackPublication(Track.Source.Camera);
+      const secondVideo = [...(human?.videoTrackPublications.values() ?? [])].find(
+        (pub) => pub.track && isSecondTrack(pub),
+      );
+      const secondAudio = [...(human?.audioTrackPublications.values() ?? [])].find(
+        (pub) => pub.track && isSecondTrack(pub),
+      );
+      const camera = cameraOf(human);
       const mic = human?.getTrackPublication(Track.Source.Microphone);
 
       const screenPub = ingressVideo ?? humanVideo;
-      const videoPub = screenPub ?? (camera?.track ? camera : undefined);
+      // Beside either screen the camera is a picture of its own.
+      const besideScreen = Boolean(screenPub ?? secondVideo);
+      const videoPub = screenPub ?? (camera?.track && !besideScreen ? camera : undefined);
       const audioTrack = ingressAudio?.track ?? humanAudio?.track ?? null;
       // Someone in voice is heard through voice, by everyone in it; their
       // microphone is not a broadcast's sound, and alone it is no broadcast.
       const micTrack = inVoice(human) ? null : (mic?.track ?? null);
-      if (!videoPub?.track && !audioTrack && !micTrack) continue;
+      if (!videoPub?.track && !audioTrack && !micTrack && !secondVideo?.track) continue;
 
       // A WHIP publisher carries the name it joined with, so a later rename
       // would leave viewers looking at a stale label. The human it belongs
       // to is in the same room and always current.
       const owner = human ?? ingress;
-      const labelled = ingressVideo ? ingress : owner;
+      const own = readLabels(owner?.metadata);
+      const carried = readLabels(ingressVideo ? ingress?.metadata : owner?.metadata);
       const label = screenPub
         ? {
-            sourceName:
-              (labelled && broadcastMetadata(labelled).sourceName) ??
-              (owner && broadcastMetadata(owner).sourceName) ??
-              null,
-            sourceKind:
-              (labelled && broadcastMetadata(labelled).sourceKind) ??
-              (owner && broadcastMetadata(owner).sourceKind) ??
-              null,
+            sourceName: carried.main.sourceName ?? own.main.sourceName,
+            sourceKind: carried.main.sourceKind ?? own.main.sourceKind,
           }
         : { sourceName: null, sourceKind: 'camera' as const };
 
@@ -768,10 +803,19 @@ export function useRoom() {
         participantName: owner?.name || identity,
         videoTrack: videoPub?.track ?? null,
         audioTrack,
-        cameraTrack: screenPub && camera?.track ? camera.track : null,
+        cameraTrack: besideScreen && camera?.track ? camera.track : null,
         micTrack,
         ...label,
         simulcast: Boolean(videoPub?.simulcasted),
+        second: secondVideo?.track
+          ? {
+              videoTrack: secondVideo.track,
+              audioTrack: secondAudio?.track ?? null,
+              ...own.second,
+              simulcast: Boolean(secondVideo.simulcasted),
+            }
+          : null,
+        hasMain: Boolean(videoPub?.track || audioTrack || !secondVideo?.track),
       });
     }
     return screens;
@@ -881,19 +925,15 @@ export function useRoom() {
           // Everything an ingress sends is a screen; a person's own Camera is
           // their camera, never their screen.
           sharesScreen: [...p.videoTrackPublications.values()].some(
-            (pub) => p.identity.endsWith(WHIP_SUFFIX) || pub.source !== Track.Source.Camera,
+            (pub) => p.identity.endsWith(WHIP_SUFFIX) || !isCameraTrack(pub),
           ),
-          hasCamera:
-            !p.identity.endsWith(WHIP_SUFFIX) &&
-            Boolean(p.getTrackPublication(Track.Source.Camera)),
+          sharesBothScreens: sharesBothScreens(room, p),
+          hasCamera: !p.identity.endsWith(WHIP_SUFFIX) && Boolean(cameraOf(p)),
           // WHIP publishers join under their owner's identity plus "-gpu",
           // so they can be folded back into that person rather than listed
           // as someone else.
           isIngress: p.identity.endsWith(WHIP_SUFFIX),
-          broadcastSource: sourceLabel(
-            broadcastMetadata(p).sourceName,
-            broadcastMetadata(p).sourceKind,
-          ),
+          broadcastSource: sourceLabel(readLabels(p.metadata).top),
           avatar: avatarVersion(p.attributes?.[AVATAR_ATTRIBUTE]),
           // Set in a bot's token by the server, which no person's carries.
           bot: p.attributes?.[BOT_ATTRIBUTE] || null,
@@ -1037,6 +1077,9 @@ export function useRoom() {
           localTrackRef.current = null;
           setLocalTrack(null);
           screenActiveRef.current = false;
+          labelsRef.current = { main: null, second: null };
+          setUplinkUser(MAIN_SHARE, null);
+          void stopSecondRef.current();
           const camera = cameraRef.current;
           cameraRef.current = null;
           camera?.video?.mediaStreamTrack.stop();
@@ -1157,13 +1200,12 @@ export function useRoom() {
       await room.localParticipant.unpublishTrack(track, true).catch(() => {});
     }
     ingressPreviewRef.current = null;
-    // A camera left running is what the broadcast is now, and an older viewer
-    // only knows that from the label.
-    if (room) {
-      await room.localParticipant
-        .setMetadata(cameraRef.current ? CAMERA_METADATA : '')
-        .catch(() => {});
-    }
+    setUplinkUser(MAIN_SHARE, null);
+    // A camera or a second screen left running is what the broadcast is now,
+    // and an older viewer only knows that from the label.
+    labelsRef.current.main = null;
+    setMainLabel(null);
+    await writeRoomLabels().catch(() => {});
     // Clear the identity before stopping the MediaStreamTrack. `stop()` can
     // synchronously emit `ended`; clearing first prevents an explicit Stop or
     // source switch from being mistaken for the LoL window handoff.
@@ -1181,6 +1223,7 @@ export function useRoom() {
       else audio.track.mediaStreamTrack.stop();
       localAudioRef.current = null;
     }
+    mainProcessRef.current = null;
     setSendingAudio(false);
     if (statsTimerRef.current) {
       clearInterval(statsTimerRef.current);
@@ -1197,21 +1240,9 @@ export function useRoom() {
     setAudioLatencyMs(0);
 
     setBroadcastState('idle');
+    setNativeLive(false);
     setSharingKind(null);
-  }, []);
-
-  /**
-   * Ends the local publish and releases the stage, unconditionally — whether
-   * the user clicked Stop, the OS ended capture, or the room disconnected.
-   */
-  /**
-   * Gives the stage back once the screen has stopped, unless the camera is
-   * still using it: the release revokes publishing for the whole person.
-   */
-  const releaseStage = useCallback(async () => {
-    if (cameraRef.current) return;
-    await window.zoia.stage.release().catch(() => {});
-  }, []);
+  }, [writeRoomLabels]);
 
   const stopBroadcast = useCallback(async () => {
     leagueFollowRef.current = null;
@@ -1242,9 +1273,9 @@ export function useRoom() {
       track.mediaStreamTrack.stop();
     }
     if (screenActive()) return;
-    if (room) await room.localParticipant.setMetadata('').catch(() => {});
-    await window.zoia.stage.release().catch(() => {});
-  }, [screenActive]);
+    await writeRoomLabels().catch(() => {});
+    await releaseStage();
+  }, [screenActive, writeRoomLabels, releaseStage]);
 
   /**
    * Publishes a camera, beside whatever screen is shared.
@@ -1280,7 +1311,7 @@ export function useRoom() {
         if (cameraRef.current !== camera) throw new Error(tNow('room.couldNotStart'));
         // A screen's label is the one viewers need; the camera is known by its
         // source. Alone, it says so for viewers on an older version.
-        if (!screenActive()) await room.localParticipant.setMetadata(CAMERA_METADATA);
+        if (!screenActive()) await writeRoomLabels();
 
         // 'motion' rather than 'detail': a camera image is moving video, not
         // text, and the encoder should favour frame rate over sharpness.
@@ -1332,7 +1363,7 @@ export function useRoom() {
         return false;
       }
     },
-    [screenActive, stopCamera],
+    [screenActive, stopCamera, writeRoomLabels],
   );
 
   /**
@@ -1457,12 +1488,6 @@ export function useRoom() {
       // than leaving the system audio capture running.
       let pendingSystemAudio: MediaStreamTrack | null = null;
       try {
-        await window.zoia.sources.select({
-          id: source.id,
-          name: source.name,
-          processId: source.processId,
-        });
-
         const serverQuality = qualityRef.current;
         const quality = preset ? { ...serverQuality, ...preset } : serverQuality;
 
@@ -1470,17 +1495,12 @@ export function useRoom() {
         // same connection instead of Chromium's own encode (see
         // native-video.ts). Everything
         // else about the broadcast — stage, audio, teardown — is shared.
-        const nativeTarget =
-          source.kind === 'window' && source.hwnd !== null
-            ? { hwnd: source.hwnd }
-            : source.kind === 'screen' && source.displayId
-              ? { displayId: source.displayId }
-              : null;
-        const useNative = nativeVideo && !isMac && nativeTarget !== null;
+        const nativeTarget = nativeTargetOf(source);
+        const useNative = nativeVideo && nativeTarget !== null;
         let mediaTrack: MediaStreamTrack;
         if (useNative && nativeTarget) {
           setSharingKind('screen');
-          const native = createNativeVideo(nativeTarget, quality, (message) => {
+          const native = createNativeVideo(MAIN_SHARE, nativeTarget, quality, (message) => {
             console.warn('[native-video] capture failed:', message);
             if (nativeVideoRef.current !== native) return;
             if (onCaptureEnded) onCaptureEnded();
@@ -1489,34 +1509,8 @@ export function useRoom() {
           nativeVideoRef.current = native;
           mediaTrack = native.track;
         } else {
-          // Resolved by the main-process display-media handler, which uses
-          // exactly the source just selected above — no native picker appears.
-          // Without explicit constraints Chromium picks its own (often lower)
-          // resolution and frame rate for screen capture.
           setSharingKind('screen');
-          const stream = await navigator.mediaDevices.getDisplayMedia({
-            video: {
-              width: { ideal: quality.width },
-              height: { ideal: quality.height },
-              frameRate: { ideal: quality.maxFramerate },
-            },
-            // macOS has no per-application capture to lean on, so audio comes
-            // with the display stream: ScreenCaptureKit's system loopback,
-            // requested by the main-process handler. Measured on macOS 26:
-            // without these it arrives mono, with echo cancellation, noise
-            // suppression and AGC all on — wrong for music or a game — and it
-            // includes Zoia's own playback, so viewers would hear each other
-            // come back. restrictOwnAudio removes that (peak 0.80 -> 0.00).
-            ...(isMac && {
-              audio: {
-                channelCount: 2,
-                echoCancellation: false,
-                noiseSuppression: false,
-                autoGainControl: false,
-                restrictOwnAudio: true,
-              } as MediaTrackConstraints,
-            }),
-          });
+          const stream = await captureDisplay(source, quality, { systemAudio: isMac });
           pendingSystemAudio = stream.getAudioTracks()[0] ?? null;
           const [displayTrack] = stream.getVideoTracks();
           if (!displayTrack) throw new Error(tNow('room.noVideoTrack'));
@@ -1535,37 +1529,21 @@ export function useRoom() {
 
         const room = roomRef.current;
         if (!room) throw new Error(tNow('room.notConnected'));
-        await room.localParticipant.setMetadata(
-          JSON.stringify({ sourceName: source.name, sourceKind: source.kind }),
-        );
+        labelsRef.current.main = { sourceName: source.name, sourceKind: source.kind };
+        setMainLabel(labelsRef.current.main);
+        await writeRoomLabels();
 
-        // Without an explicit encoding, LiveKit falls back to a conservative
-        // default bitrate meant for camera video — on a desktop/text-heavy
-        // screen share that reads as laggy and blurry. maintain-resolution
-        // sheds frame rate before resolution under pressure, the right
-        // tradeoff for anything with text in it.
-        const encoding = {
-          maxBitrate: quality.maxBitrate,
-          maxFramerate: quality.maxFramerate,
-        };
-        // No simulcast on macOS. Measured there (Electron 44, M1): a single
-        // H.264 layer is encoded by VideoToolbox, but the moment a second
-        // layer is added Chromium moves *both* to OpenH264 in software, which
-        // showed up as skipped frames and 25–50fps against a 58fps target.
-        // Viewers lose the 360p layer and always get the full one.
-        // One layer for native video: its frames are NVENC's, and a second
-        // layer would be the placeholder's.
-        const simulcast = !isMac && !useNative;
         await room.localParticipant.publishTrack(track, {
-          source: Track.Source.ScreenShare,
-          simulcast,
-          ...(simulcast && { screenShareSimulcastLayers: LOW_LAYER }),
-          degradationPreference: 'maintain-resolution',
-          videoEncoding: encoding,
-          screenShareEncoding: encoding,
-          videoCodec: useNative ? 'h264' : (quality.codec as 'h264' | 'vp8' | 'vp9' | 'av1'),
+          ...screenVideoOptions(quality, useNative),
           stream: 'screen',
         });
+        // A hardware encoder says so itself, once it adapts (native-video.ts).
+        if (!useNative) {
+          setUplinkUser(MAIN_SHARE, {
+            max: quality.maxBitrate,
+            active: () => isSending(track.sender),
+          });
+        }
 
         const native = nativeVideoRef.current;
         let nativeSize: { width: number; height: number } | null = null;
@@ -1584,6 +1562,8 @@ export function useRoom() {
         setLocalTrack(
           useNative && native ? new LocalVideoTrack(native.preview, undefined, false) : track,
         );
+        onGpuRef.current = useNative;
+        setNativeLive(useNative);
         setBroadcastState('live');
 
         statsTimerRef.current = setInterval(() => {
@@ -1620,9 +1600,9 @@ export function useRoom() {
             void window.zoia.sources.title(hwnd).then(async (title) => {
               if (!title || title === label || localTrackRef.current !== track) return;
               label = title;
-              await room.localParticipant
-                .setMetadata(JSON.stringify({ sourceName: title, sourceKind: source.kind }))
-                .catch(() => {});
+              labelsRef.current.main = { sourceName: title, sourceKind: source.kind };
+              setMainLabel(labelsRef.current.main);
+              await writeRoomLabels().catch(() => {});
             });
           }, 3000);
         }
@@ -1691,33 +1671,29 @@ export function useRoom() {
           );
           return true;
         }
+        if (!isMac && source.processId === secondAudioProcess()) {
+          // Two windows of one browser are one process, and one sound: the
+          // second screen sends it already.
+          setAudioWarning(tNow('room.secondSoundShared'));
+          return true;
+        }
 
         try {
           const capture = systemAudio
             ? await wrapAudioTrack(systemAudio)
-            : await createCaptureAudioTrack(source.processId);
+            : await createCaptureAudioTrack(MAIN_SHARE, source.processId);
           const audioTrack = new LocalAudioTrack(capture.track, undefined, false);
           audioTrack.source = Track.Source.ScreenShareAudio;
 
-          // Published as music, not as a microphone. LiveKit's defaults are
-          // for voice: 48kbps, stereo not negotiated, and DTX, which stops
-          // sending when the signal goes quiet and has the receiver fill in
-          // comfort noise — heard as crackle and cut-outs in a game's or a
-          // song's quiet passages. Reported as crackling on a Radeon the day
-          // it moved to this path; through ffmpeg its audio had gone out as
-          // 128kbps stereo Opus with no DTX, which is what this restores.
-          // RED stays on: redundant packets are what carry audio through loss.
           await room.localParticipant.publishTrack(audioTrack, {
-            source: Track.Source.ScreenShareAudio,
+            ...SCREEN_AUDIO_OPTIONS,
             stream: 'screen',
-            audioPreset: AudioPresets.musicHighQualityStereo,
-            forceStereo: true,
-            dtx: false,
           });
 
           capture.setSendGain(sendAudioRef.current.volume);
           if (sendAudioRef.current.muted) await audioTrack.mute();
           localAudioRef.current = { track: audioTrack, capture };
+          mainProcessRef.current = systemAudio ? null : source.processId;
           setSendingAudio(true);
           const logAudio = audioStatsLogger();
           capture.onStats((stats) => {
@@ -1744,19 +1720,29 @@ export function useRoom() {
         nativeVideoRef.current = null;
         if (native) await native.stop();
         screenActiveRef.current = false;
+        labelsRef.current.main = null;
+        setMainLabel(null);
+        await writeRoomLabels().catch(() => {});
         if (!keepStage) await releaseStage();
         setBroadcastState('idle');
         setBroadcastError(err instanceof Error ? err.message : String(err));
         return false;
       }
     },
-    [stopBroadcast, stopPublishing, releaseStage],
+    [stopBroadcast, stopPublishing, releaseStage, writeRoomLabels, secondAudioProcess],
   );
 
   // Keep this in a ref so the ended-track listener can restart through the
   // same publishing path without closing over a stale callback.
-  restartWindowRef.current = (source, preset) =>
-    startBroadcast(source, preset, { keepStage: true });
+  // On the GPU if that is where this share was put, or on the CPU if the GPU
+  // will not take the new window, rather than ending it.
+  restartWindowRef.current = async (source, preset) => {
+    if (onGpuRef.current) {
+      if (await startBroadcast(source, preset, { keepStage: true, nativeVideo: true })) return true;
+      console.warn('[native-video] could not follow to the new window on the GPU');
+    }
+    return startBroadcast(source, preset, { keepStage: true });
+  };
 
   // League of Legends keeps its launcher window open while the game creates a
   // separate window and process. Follow that process pair without asking the
@@ -1807,6 +1793,7 @@ export function useRoom() {
     () => () => {
       void stopCamera();
       void stopBroadcast();
+      void stopSecondRef.current();
       void roomRef.current?.disconnect();
     },
     [stopBroadcast, stopCamera],
@@ -1874,9 +1861,23 @@ export function useRoom() {
     stopBroadcast,
     releaseStage,
     /** The hardware path's screen, which runs outside this hook; see screenActive. */
-    setGpuScreen: useCallback((active: boolean) => {
+    setGpuScreen: useCallback((active: boolean, processId?: number | null) => {
       gpuScreenRef.current = active;
+      if (!active) gpuScreenProcessRef.current = null;
+      else if (processId !== undefined) gpuScreenProcessRef.current = processId;
     }, []),
+    /** The first screen is encoded by NVENC or AMF, on this hook's own path. */
+    nativeLive,
+    /** What the first screen shows; null on the ffmpeg path, which App starts. */
+    mainLabel,
+    /** The second screen, shared beside the first (ADR 0058). */
+    second,
+    /** Shares this as the second screen, or switches it to this. */
+    startSecond: useCallback(
+      (source: SourceInfo, preset: QualityPreset, gpu: boolean) =>
+        startSecondScreen(source, { ...qualityRef.current, ...preset }, gpu),
+      [startSecondScreen],
+    ),
     cameraState,
     cameraTrack,
     startCamera,

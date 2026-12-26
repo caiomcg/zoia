@@ -2923,6 +2923,11 @@ button.danger {
   background: rgb(255 255 255 / 0.1);
 }
 
+/* A second screen's button and the camera's, side by side. */
+.member-camera + .member-camera {
+  margin-left: 2px;
+}
+
 .member-camera.active {
   color: #fff;
   background: var(--accent);
@@ -2945,6 +2950,11 @@ button.danger {
   width: 100%;
   height: 180px;
   box-shadow: 0 8px 28px rgb(0 0 0 / 0.6);
+}
+
+/* Two screens shared at once: one under the other (PREVIEW_GAP). */
+.member-preview .thumb + .thumb {
+  margin-top: 8px;
 }
 
 /* Someone live in another channel (ADR 0056). Outside, the picture is all
@@ -3710,6 +3720,12 @@ button.danger {
   font-size: 13px;
 }
 
+.live-card-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .live-card-source {
   min-width: 0;
   overflow: hidden;
@@ -3725,7 +3741,35 @@ button.danger {
   padding: 0;
 }
 
-/* Both on: stops everything, quieter than each row's own stop. */
+/* GPU or CPU: what each screen was set to be encoded by. */
+.live-card-encoder {
+  margin-left: 6px;
+  padding: 1px 5px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+  background: rgb(255 255 255 / 0.08);
+  border-radius: 4px;
+}
+
+.live-card-add {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid rgb(255 255 255 / 0.14);
+}
+
+.live-card-add:hover {
+  background: rgb(255 255 255 / 0.08);
+}
+
+/* More than one on: stops everything, quieter than each row's own stop. */
 .live-card-stop-all {
   display: inline-flex;
   gap: 6px;

@@ -34,6 +34,7 @@ import type {
   PersonBirthday,
   ScheduledEvent,
   ScheduledEventInput,
+  ShareSlot,
   ChatSendExtras,
   ChatEvent,
   AddonInfo,
@@ -214,33 +215,37 @@ export interface ZoiaBridge {
     onStatus(cb: (status: EncoderStatus) => void): () => void;
   };
   /**
-   * NVIDIA only: NVENC frames from the native capture, sent on the room's own
-   * WebRTC connection by the renderer (livekit/native-video.ts).
+   * NVIDIA and AMD: NVENC's or AMF's frames from the native capture, sent on the room's own
+   * WebRTC connection by the renderer (livekit/native-video.ts). One capture
+   * for each screen shared (ADR 0058).
    */
   nativeVideo: {
-    start(options: {
-      /** A window to capture, or null to capture the screen named by displayId. */
-      hwnd: number | null;
-      displayId: string | null;
-      framerate: number;
-      bitrate: number;
-      maxWidth: number;
-      maxHeight: number;
-      showBorder: boolean;
-    }): Promise<{
+    start(
+      slot: ShareSlot,
+      options: {
+        /** A window to capture, or null to capture the screen named by displayId. */
+        hwnd: number | null;
+        displayId: string | null;
+        framerate: number;
+        bitrate: number;
+        maxWidth: number;
+        maxHeight: number;
+        showBorder: boolean;
+      },
+    ): Promise<{
       width: number;
       height: number;
       encoder: string;
       /** "high" or "normal", and what Windows answered when the capture asked. */
       gpuPriority: string;
     }>;
-    stop(): Promise<void>;
-    requestKeyframe(): Promise<void>;
+    stop(slot: ShareSlot): Promise<void>;
+    requestKeyframe(slot: ShareSlot): Promise<void>;
     /** Moves the running encoder to a new target bitrate, without a keyframe. */
-    setBitrate(bitsPerSecond: number): Promise<void>;
+    setBitrate(slot: ShareSlot, bitsPerSecond: number): Promise<void>;
     /** The capture's running totals, or null when nothing is capturing. */
-    stats(): Promise<NativeVideoStats | null>;
-    onError(cb: (message: string) => void): () => void;
+    stats(slot: ShareSlot): Promise<NativeVideoStats | null>;
+    onError(slot: ShareSlot, cb: (message: string) => void): () => void;
   };
   device: {
     /** `error` is the server's code when refused, such as `name_taken`. */
@@ -391,10 +396,10 @@ export interface ZoiaBridge {
   };
   audio: {
     /** `processId: null` captures the whole system's output instead of one app. */
-    start(processId: number | null): Promise<void>;
-    stop(): Promise<void>;
+    start(slot: ShareSlot, processId: number | null): Promise<void>;
+    stop(slot: ShareSlot): Promise<void>;
     /** Each chunk is S16LE stereo PCM at 48kHz. Returns an unsubscribe function. */
-    onChunk(cb: (chunk: Uint8Array) => void): () => void;
+    onChunk(slot: ShareSlot, cb: (chunk: Uint8Array) => void): () => void;
   };
 }
 

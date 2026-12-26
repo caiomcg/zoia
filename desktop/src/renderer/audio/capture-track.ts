@@ -10,6 +10,8 @@
  * published.
  */
 
+import type { ShareSlot } from '../../shared/ipc';
+
 const SAMPLE_RATE = 48000; // must match pcm-worklet.js and WASAPI's own rate
 
 export interface CaptureStats {
@@ -99,6 +101,8 @@ export interface CaptureTrackHandle {
  * screen source, which has no single owning process.
  */
 export async function createCaptureAudioTrack(
+  /** Which of the two screens it belongs to: each has a capture of its own (ADR 0058). */
+  slot: ShareSlot,
   processId: number | null,
 ): Promise<CaptureTrackHandle> {
   // Pinned to 48kHz deliberately: letting the context pick the device's own
@@ -130,7 +134,7 @@ export async function createCaptureAudioTrack(
   node.connect(sendGain);
   sendGain.connect(destination);
 
-  const unsubscribe = window.zoia.audio.onChunk((chunk) => {
+  const unsubscribe = window.zoia.audio.onChunk(slot, (chunk) => {
     // The chunk is a Uint8Array that crossed contextBridge via structured
     // clone, so its buffer is already a copy owned by this process — safe to
     // hand off to the worklet's own thread rather than copy again.
@@ -141,7 +145,7 @@ export async function createCaptureAudioTrack(
     node.port.postMessage(owned, [owned]);
   });
 
-  await window.zoia.audio.start(processId);
+  await window.zoia.audio.start(slot, processId);
 
   const [track] = destination.stream.getAudioTracks();
   if (!track) throw new Error('MediaStreamAudioDestinationNode produced no audio track.');
@@ -158,7 +162,7 @@ export async function createCaptureAudioTrack(
     async stop() {
       unsubscribe();
       listeners.clear();
-      await window.zoia.audio.stop();
+      await window.zoia.audio.stop(slot);
       node.disconnect();
       await ctx.close();
     },

@@ -44,6 +44,7 @@ import SettingsDialog, { type Section as SettingsSection } from './components/Se
 import ReleaseNotesDialog from './components/ReleaseNotesDialog';
 import Splash from './components/Splash';
 import type { StatusStat, StatusTone } from './components/StatusLight';
+import type { SourceLabel } from './livekit/views';
 import { WHIP_SUFFIX, useRoom, type RoomMember } from './livekit/useRoom';
 import { useGpuBroadcast } from './livekit/useGpuBroadcast';
 import { useVoice } from './voice/useVoice';
@@ -60,13 +61,15 @@ import { useExit } from './presence';
 import { primeAvatar, publishAvatarVersions, type EncodedAvatar } from './avatars';
 import {
   DEFAULT_PRESET_ID,
+  MAIN_SHARE,
   QUALITY_PRESETS,
+  SECOND_SHARE,
   threadIdOf,
   threadParts,
-  type BroadcastMode,
   type GpuStatus,
   type PairingStatus,
   type RoomInfo,
+  type ShareSlot,
   type SourceInfo,
 } from '../shared/ipc';
 import { isLeagueSource } from '../shared/league';
@@ -78,6 +81,7 @@ import type { ReleaseInfo } from '../shared/ipc';
 /** WebRTC's quality-limitation reasons, each with a translation. */
 const LIMITS = ['none', 'cpu', 'bandwidth', 'other'] as const;
 const PRESET_STORAGE_KEY = 'zoia.qualityPreset';
+const SECOND_PRESET_STORAGE_KEY = 'zoia.secondQualityPreset';
 const HARDWARE_STORAGE_KEY = 'zoia.hardwareAcceleration';
 const PREVIEW_STORAGE_KEY = 'zoia.showOwnPreview';
 const ONBOARDING_STORAGE_KEY = 'zoia.onboardingDismissed';
@@ -120,6 +124,7 @@ function hopMembers(
       isBroadcasting: broadcasting.has(p.identity),
       // The poll cannot tell a screen from a camera; the room says, soon.
       sharesScreen: broadcasting.has(p.identity),
+      sharesBothScreens: false,
       hasCamera: false,
       isIngress: false,
       broadcastSource: null,
@@ -137,6 +142,7 @@ function hopMembers(
           ...me,
           isBroadcasting: false,
           sharesScreen: false,
+          sharesBothScreens: false,
           hasCamera: false,
           broadcastSource: null,
         },
@@ -150,6 +156,12 @@ export default function App({ preview = false }: { preview?: boolean }) {
   const t = useT();
   const [status, setStatus] = useState<PairingStatus | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  // Which of your two screens the picker is choosing for (ADR 0058).
+  const [pickerSlot, setPickerSlot] = useState<ShareSlot>(MAIN_SHARE);
+  const openPicker = (slot: ShareSlot) => {
+    setPickerSlot(slot);
+    setPickerOpen(true);
+  };
   const [cameraOpen, setCameraOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('profile');
@@ -171,8 +183,10 @@ export default function App({ preview = false }: { preview?: boolean }) {
       .then(setElevated)
       .catch(() => {});
   }, []);
-  // Your screen share, for the live card: what it is and since when.
-  const [liveSource, setLiveSource] = useState<string | null>(null);
+  // Your screen share, for the live card: what was picked and since when.
+  // Never cleared: switching, or trying another encoder, passes through idle,
+  // and what is picked next replaces it.
+  const [pickedSource, setPickedSource] = useState<SourceLabel | null>(null);
   const [liveSince, setLiveSince] = useState<number | null>(null);
   const [maxChannels, setMaxChannels] = useState(0);
   const [channelCeiling, setChannelCeiling] = useState(0);
@@ -187,20 +201,30 @@ export default function App({ preview = false }: { preview?: boolean }) {
   const [stage, setStage] = useState<StageState>({
     watching: [],
     cameras: [],
+    seconds: [],
     localWatched: false,
   });
   const [presetId, setPresetId] = useState(
     () => localStorage.getItem(PRESET_STORAGE_KEY) ?? DEFAULT_PRESET_ID,
   );
+  // The second screen keeps a quality of its own: it is often the lighter one.
+  const [secondPresetId, setSecondPresetId] = useState(
+    () => localStorage.getItem(SECOND_PRESET_STORAGE_KEY) ?? presetId,
+  );
   // On unless someone turned it off: absent reads as on, and only a choice
   // made in Settings is ever stored, so an explicit "off" is always kept.
-  // Machines without a hardware encoder fall back on their own (see `mode`).
+  // Machines without a hardware encoder fall back on their own (see onGpu).
   const [hardware, setHardware] = useState(
     () => localStorage.getItem(HARDWARE_STORAGE_KEY) !== 'false',
   );
 
+  // GPU or CPU as chosen in the picker, for each screen, until the app closes.
+  // Settings says what a screen starts as, so changing it there starts over.
+  const [encodeOn, setEncodeOn] = useState<Partial<Record<ShareSlot, boolean>>>({});
+
   const handleHardwareChange = (enabled: boolean) => {
     setHardware(enabled);
+    setEncodeOn({});
     localStorage.setItem(HARDWARE_STORAGE_KEY, String(enabled));
   };
 
@@ -275,12 +299,16 @@ export default function App({ preview = false }: { preview?: boolean }) {
     [toggleMute, toggleDeafen, sendPad],
   );
   const [sidebarCollapsed, setSidebarCollapsed] = useSidebarCollapsed();
-  const gpuCast = useGpuBroadcast();
+  const gpuCast = useGpuBroadcast(room.releaseStage);
   const { setRemoteFocus, setRemotePaused } = room;
 
-  // The rest of the app still thinks in terms of which path is publishing.
-  // Only use GPU mode if the flag is active AND hardware encoding is supported.
-  const mode: BroadcastMode = hardware && gpu?.hardwareEncoder ? 'gpu' : 'window';
+  // NVENC and AMF run in this app's own capture, once for each screen. Any
+  // other GPU goes through ffmpeg, which publishes one broadcast and no more.
+  const encodesNatively = gpu?.gpuEncoder === 'nvenc' || gpu?.gpuEncoder === 'amf';
+  const onGpu = (slot: ShareSlot) =>
+    Boolean(gpu?.hardwareEncoder) &&
+    (encodeOn[slot] ?? hardware) &&
+    (slot === MAIN_SHARE || encodesNatively);
 
   const preset =
     QUALITY_PRESETS.find((p) => p.id === presetId) ??
@@ -290,15 +318,28 @@ export default function App({ preview = false }: { preview?: boolean }) {
   // A screen and a camera are shared independently, and either makes you live.
   const screenLive = room.broadcastState === 'live' || gpuCast.state === 'live';
   const cameraLive = room.cameraState === 'live';
-  const isLive = screenLive || cameraLive;
+  // By what it shows rather than its state, so a switch does not blink it off.
+  const { second } = room;
+  const secondLive = second.info !== null;
+  const mainLabel = room.mainLabel ?? pickedSource;
+  const isLive = screenLive || secondLive || cameraLive;
   // What people outside the channel see of it (ADR 0056): the screen when it
   // is shared, else the camera, as your own thumbnail shows it.
   useBroadcastPreview(
-    demo ? null : screenLive ? room.localTrack : cameraLive ? room.cameraTrack : null,
+    demo
+      ? null
+      : screenLive
+        ? room.localTrack
+        : secondLive
+          ? second.track
+          : cameraLive
+            ? room.cameraTrack
+            : null,
   );
   const isStarting =
     room.broadcastState === 'starting' ||
     gpuCast.state === 'starting' ||
+    second.state === 'starting' ||
     room.cameraState === 'starting';
   useSoundCues(room.members, room.state === 'connected', channel, isLive);
   // Only while live and connected: going live or reconnecting starts a fresh
@@ -364,7 +405,7 @@ export default function App({ preview = false }: { preview?: boolean }) {
   useEffect(() => {
     // Not written back to storage when there is no encoder: that would read
     // as the person having turned it off, and keep it off on a machine that
-    // gains one. `mode` already requires an encoder.
+    // gains one. `onGpu` already requires an encoder.
     void window.zoia.gpu.status().then(setGpu);
   }, []);
 
@@ -981,7 +1022,6 @@ export default function App({ preview = false }: { preview?: boolean }) {
   useEffect(() => {
     if (screenIdle) {
       setLiveSince(null);
-      setLiveSource(null);
     } else if (screenLive) {
       setLiveSince((since) => since ?? Date.now());
     }
@@ -989,7 +1029,8 @@ export default function App({ preview = false }: { preview?: boolean }) {
 
   // Nobody shares in the away channel (ADR 0044): a channel made it while you
   // share there takes the share down.
-  const sharingAnything = screenLive || cameraLive || gpuCast.state !== 'idle';
+  const sharingAnything =
+    screenLive || cameraLive || gpuCast.state !== 'idle' || second.state !== 'idle';
   useEffect(() => {
     if (away && sharingAnything) void stopSharing();
     // stopSharing is a new function each render; only these decide.
@@ -1003,10 +1044,24 @@ export default function App({ preview = false }: { preview?: boolean }) {
   }
   if (!booted) return <Splash />;
 
+  /** The second screen: beside the first, on this connection, whatever encodes it. */
+  async function pickSecond(source: SourceInfo) {
+    setPickerOpen(false);
+    let target = source;
+    if (isLeagueSource(source)) {
+      const { game, client } = await window.zoia.sources
+        .league()
+        .catch(() => ({ game: null, client: null }));
+      target = game ?? client ?? source;
+    }
+    const quality = QUALITY_PRESETS.find((p) => p.id === secondPresetId) ?? preset;
+    await room.startSecond(target, quality, onGpu(SECOND_SHARE));
+  }
+
   async function handlePick(source: SourceInfo) {
     setPickerOpen(false);
-    // For the live card: what is going out, in words.
-    setLiveSource(source.name || null);
+    // For the live card, where the room does not know it (room.mainLabel).
+    setPickedSource({ sourceName: source.name, sourceKind: source.kind });
     // Already sharing a screen means this is a source switch, and the stage is
     // ours to keep — dropping and re-claiming it would put the viewer's
     // picture out for no reason, and briefly offer the stage to someone else.
@@ -1022,7 +1077,7 @@ export default function App({ preview = false }: { preview?: boolean }) {
       if (resolved) target = resolved;
     }
 
-    if (mode === 'window') {
+    if (!onGpu(MAIN_SHARE)) {
       await room.startBroadcast(target, preset, { keepStage: switching });
       return;
     }
@@ -1030,7 +1085,6 @@ export default function App({ preview = false }: { preview?: boolean }) {
     // NVIDIA or AMD sharing a window or a screen: NVENC's or AMF's frames go
     // out on the room's own WebRTC connection, alongside the audio
     // (livekit/native-video.ts). Intel keeps the ffmpeg route below.
-    const encodesNatively = gpu?.gpuEncoder === 'nvenc' || gpu?.gpuEncoder === 'amf';
     if (
       encodesNatively &&
       (target.kind === 'window' || (target.kind === 'screen' && target.displayId))
@@ -1060,7 +1114,7 @@ export default function App({ preview = false }: { preview?: boolean }) {
     }
 
     setStageError(null);
-    room.setGpuScreen(true);
+    room.setGpuScreen(true, target.kind === 'window' ? target.processId : null);
     const ok = await gpuCast.start(preset, target);
     if (!ok) {
       console.warn('[gpu] GPU broadcast failed, falling back to window broadcast');
@@ -1089,6 +1143,7 @@ export default function App({ preview = false }: { preview?: boolean }) {
   /** Stops everything this device shares. */
   async function stopSharing() {
     await stopScreen();
+    if (second.state !== 'idle') await second.stop();
     if (room.cameraState !== 'idle') await room.stopCamera();
   }
 
@@ -1101,6 +1156,9 @@ export default function App({ preview = false }: { preview?: boolean }) {
   const stats = room.videoStats;
   const encodingLive = Boolean(stats && (stats.fps > 0 || stats.kbps > 0));
   const gpuLive = gpuCast.state === 'live';
+  // Said only where the picker offered the choice.
+  const encoderTag = (onGpuNow: boolean) =>
+    gpu?.hardwareEncoder ? (onGpuNow ? ('GPU' as const) : ('CPU' as const)) : null;
 
   /**
    * The camera button stands on its own, but it does not turn a camera on by
@@ -1185,7 +1243,7 @@ export default function App({ preview = false }: { preview?: boolean }) {
   // Windows refused to capture a window (E_ACCESSDENIED, in every capture
   // path's errors). Elevated, restarting fixes it; otherwise the window's own
   // program runs as administrator, and only a whole screen can be shared.
-  const accessDenied = [room.broadcastError, gpuCast.error, stageError].some((e) =>
+  const accessDenied = [room.broadcastError, gpuCast.error, second.error, stageError].some((e) =>
     e?.includes('0x80070005'),
   );
   const activeRemoteIds = new Set(room.remoteScreens.map((screen) => screen.participantIdentity));
@@ -1291,6 +1349,8 @@ export default function App({ preview = false }: { preview?: boolean }) {
           },
           { key: 'chat', text: chatError },
           { key: 'audio', text: room.audioWarning, tone: 'warn' },
+          { key: 'second', text: accessDenied ? null : second.error },
+          { key: 'second-warning', text: second.warning, tone: 'warn' },
           { key: 'gpustatus', text: gpuLive ? gpuCast.status?.error : null, tone: 'warn' },
         ]}
       />
@@ -1402,6 +1462,7 @@ export default function App({ preview = false }: { preview?: boolean }) {
                               closeButton={closeButton}
                               name={status.deviceName ?? t('common.you')}
                               identity={myIdentity}
+                              source={secondLive ? mainLabel?.sourceName : null}
                               // Your camera alone is shown whatever the preview:
                               // it is always in your grid, to be seen.
                               showPreview={showPreview || !screenLive}
@@ -1419,7 +1480,7 @@ export default function App({ preview = false }: { preview?: boolean }) {
                                   : undefined
                               }
                               onStop={() => void stopMain()}
-                              onSwitch={() => setPickerOpen(true)}
+                              onSwitch={() => openPicker(MAIN_SHARE)}
                             />
                           ),
                           // The strip's thumbnail and the overview follow the
@@ -1435,7 +1496,37 @@ export default function App({ preview = false }: { preview?: boolean }) {
                           onTogglePreview: togglePreview,
                           // Always in your grid while it is on, whatever the preview.
                           camera: room.cameraState === 'live' ? room.cameraTrack : null,
-                          cameraIsMain: !screenLive,
+                          cameraIsMain: !screenLive && !secondLive,
+                          hasMain: screenLive || (cameraLive && !secondLive),
+                          second: second.info && {
+                            renderStage: ({ active, toggle, onClose, closeButton }) => (
+                              <Player
+                                fullscreen={{ active, toggle }}
+                                onClose={onClose}
+                                closeButton={closeButton}
+                                name={status.deviceName ?? t('common.you')}
+                                identity={myIdentity}
+                                source={second.info?.source.name}
+                                showPreview={showPreview}
+                                onTogglePreview={togglePreview}
+                                localTrack={second.track}
+                                sendAudio={
+                                  second.sendingAudio
+                                    ? {
+                                        value: second.sendAudio,
+                                        canSetVolume: true,
+                                        onChange: (next) => void second.setSendAudio(next),
+                                      }
+                                    : undefined
+                                }
+                                onStop={() => void second.stop()}
+                                onSwitch={() => openPicker(SECOND_SHARE)}
+                              />
+                            ),
+                            track: showPreview ? second.track : null,
+                            label: second.info.source.name || t('live.secondRow'),
+                            onStop: () => void second.stop(),
+                          },
                           onStop: () => void stopMain(),
                           name: status.deviceName ?? t('common.you'),
                           identity: myIdentity,
@@ -1446,7 +1537,7 @@ export default function App({ preview = false }: { preview?: boolean }) {
                   showOnboarding={showOnboarding && (room.state === 'connected' || hopping)}
                   onStartSharing={() => {
                     dismissOnboarding();
-                    setPickerOpen(true);
+                    openPicker(MAIN_SHARE);
                   }}
                   onDismissOnboarding={dismissOnboarding}
                   onPausedChange={setRemotePaused}
@@ -1491,9 +1582,11 @@ export default function App({ preview = false }: { preview?: boolean }) {
           stage={{
             watching: new Set(stage.watching),
             cameras: new Set(stage.cameras),
+            seconds: new Set(stage.seconds),
             localWatched: stage.localWatched,
           }}
           onToggleCamera={(identity) => gridRef.current?.toggleCamera(identity)}
+          onToggleSecond={(identity) => gridRef.current?.toggleSecond(identity)}
           away={away}
           voice={{
             state: voice.state,
@@ -1517,16 +1610,29 @@ export default function App({ preview = false }: { preview?: boolean }) {
             cameraLive,
             disabled: room.state !== 'connected' || isStarting || away,
             hopping,
-            onScreen: () => setPickerOpen(true),
+            onScreen: () => openPicker(MAIN_SHARE),
+            onAddSecond: () => openPicker(SECOND_SHARE),
             onCamera: () => void toggleCamera(),
             onStopAll: () => void stopSharing(),
             live: {
-              source: liveSource,
+              source: mainLabel?.sourceName || null,
+              kind: mainLabel?.sourceKind ?? null,
               since: liveSince,
+              encoder: encoderTag(gpuLive || room.nativeLive),
               watching: viewerIds.size,
               onStop: () => void stopScreen(),
-              onSwitch: () => setPickerOpen(true),
+              onSwitch: () => openPicker(MAIN_SHARE),
             },
+            second: second.info
+              ? {
+                  source: second.info.source.name || null,
+                  kind: second.info.source.kind,
+                  since: second.info.since,
+                  encoder: encoderTag(second.info.gpu),
+                  onStop: () => void second.stop(),
+                  onSwitch: () => openPicker(SECOND_SHARE),
+                }
+              : undefined,
             camera: room.cameraInfo
               ? {
                   ...room.cameraInfo,
@@ -1659,13 +1765,26 @@ export default function App({ preview = false }: { preview?: boolean }) {
       {picker.mounted && (
         <SourcePicker
           closing={picker.closing}
-          onPick={handlePick}
+          onPick={(source) =>
+            void (pickerSlot === SECOND_SHARE ? pickSecond(source) : handlePick(source))
+          }
           onCancel={() => setPickerOpen(false)}
-          presetId={presetId}
+          second={pickerSlot === SECOND_SHARE}
+          presetId={pickerSlot === SECOND_SHARE ? secondPresetId : presetId}
           onPresetChange={(id) => {
-            setPresetId(id);
-            localStorage.setItem(PRESET_STORAGE_KEY, id);
+            const isSecond = pickerSlot === SECOND_SHARE;
+            (isSecond ? setSecondPresetId : setPresetId)(id);
+            localStorage.setItem(isSecond ? SECOND_PRESET_STORAGE_KEY : PRESET_STORAGE_KEY, id);
           }}
+          encoder={
+            gpu?.hardwareEncoder
+              ? {
+                  gpu: encodeOn[pickerSlot] ?? hardware,
+                  onChange: (on) => setEncodeOn((current) => ({ ...current, [pickerSlot]: on })),
+                  gpuTaken: pickerSlot === SECOND_SHARE && !encodesNatively,
+                }
+              : undefined
+          }
         />
       )}
 

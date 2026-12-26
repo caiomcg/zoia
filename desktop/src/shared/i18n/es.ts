@@ -94,6 +94,8 @@ export const es: Messages = {
   'sidebar.watchingYou': 'Está viendo tu pantalla',
   'sidebar.showCamera': 'Ver la cámara de {name}',
   'sidebar.hideCamera': 'Ocultar la cámara de {name}',
+  'sidebar.showSecond': 'Ver la segunda pantalla de {name}',
+  'sidebar.hideSecond': 'Ocultar la segunda pantalla de {name}',
   'sidebar.watchLive': 'Ver a {name}. Pasa el ratón para una vista previa.',
   'sidebar.previewLive': '{name} está en directo',
   'sidebar.previewNone': 'Todavía sin imagen',
@@ -417,9 +419,12 @@ export const es: Messages = {
   'live.watchingNone': 'Nadie mirando aún',
   'live.watchingOne': '1 mirando',
   'live.watching': '{count} mirando',
-  'live.screenRow': 'Pantalla',
-  'live.stopScreen': 'Detener pantalla',
+  'live.kindScreen': 'Pantalla completa',
+  'live.kindWindow': 'Ventana',
+  'live.stopNamed': 'Detener {name}',
   'live.stopAll': 'Detener todo',
+  'live.secondRow': 'Segunda pantalla',
+  'live.addSecond': 'Compartir otra pantalla',
   'player.gpuTitle': 'Compartiendo tu pantalla',
   'player.gpuBody':
     'Codificado en la GPU y enviado directo al servidor, así que no hay vista previa local. Los espectadores la ven normalmente.',
@@ -495,6 +500,9 @@ export const es: Messages = {
   'room.screenNoAudio':
     'Compartir una pantalla no envía audio. Comparte una ventana para enviar el sonido de esa aplicación.',
   'room.audioFailed': 'Falló la captura de audio de esta ventana: {error}',
+  'room.secondSoundShared': 'Esta pantalla va sin sonido: la otra ya lo envía.',
+  'room.secondOnCpu':
+    'La tarjeta gráfica no aceptó esta pantalla, así que la codifica el procesador.',
   'room.macNoAudio':
     'En macOS no se pudo capturar el audio del sistema, así que se comparte sin sonido.',
   'room.macSystemAudio':
@@ -513,6 +521,11 @@ export const es: Messages = {
   'picker.windows': 'Ventanas',
   'picker.none': 'No hay fuentes que coincidan.',
   'picker.quality': 'Calidad',
+  'picker.titleSecond': 'Compartir otra pantalla',
+  'picker.encoder': 'Codificar con',
+  'picker.encoderGpu': 'Tarjeta gráfica (GPU)',
+  'picker.encoderCpu': 'Procesador (CPU)',
+  'picker.encoderOneOnly': 'En esta tarjeta gráfica solo una pantalla puede usar la GPU.',
   'picker.audioUnavailable': 'audio no disponible',
   'picker.gameTip':
     '¿Tu juego no aparece? Los juegos en pantalla completa exclusiva se minimizan con Alt+Tab. Juega en modo {borderless} o comparte la {screen} completa arriba.',
@@ -1051,7 +1064,7 @@ export const es: Messages = {
   'broadcast.beta': 'Beta',
   'broadcast.unavailable': 'No disponible',
   'broadcast.hardwareHelp':
-    'Tu tarjeta gráfica codifica el video y libera la CPU. Si Zoia se congela o el codificador falla, desactívalo.',
+    'Tu tarjeta gráfica codifica el video y libera la CPU. Si Zoia se congela o el codificador falla, desactívalo. También puedes elegirlo en cada pantalla al compartirla.',
   'general.app': 'Aplicación',
   'general.developer': 'Desarrollador',
   'general.devTools': 'Herramientas de desarrollo',

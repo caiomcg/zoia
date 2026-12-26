@@ -16,6 +16,7 @@ import type { BrowserWindow } from 'electron';
 import { createRequire } from 'node:module';
 import { silenceToFillMs } from './audio-gaps';
 import { BYTES_PER_MS } from './media-clock';
+import { IPC, type ShareSlot } from '../shared/ipc';
 
 interface LoopbackCaptureInstance {
   start(processId: number, includeProcessTree: boolean, callback: (chunk: Buffer) => void): void;
@@ -60,8 +61,15 @@ function loadCtor(): LoopbackCaptureCtor {
 /** Whether a window share can carry its application's audio on this OS. */
 export const perAppAudioSupported = process.platform === 'win32';
 
-let capture: LoopbackCaptureInstance | null = null;
-let gapTimer: ReturnType<typeof setInterval> | null = null;
+/** One capture for each screen shared: each carries its own application's sound (ADR 0058). */
+const captures = new Map<
+  ShareSlot,
+  { capture: LoopbackCaptureInstance; gapTimer: ReturnType<typeof setInterval> | null }
+>();
+
+export function isRunning(): boolean {
+  return captures.size > 0;
+}
 
 const GAP_CHECK_MS = 20;
 const CAPTURE_STATS_MS = 5000;
@@ -69,7 +77,7 @@ const CAPTURE_STATS_MS = 5000;
 /**
  * Starts capturing one process's audio (or the whole system's, if `processId`
  * is null — the fallback for a screen source, which has no owning process).
- * Any previous capture is stopped first; only one broadcaster at a time.
+ * The slot's previous capture is stopped first; the other slot's carries on.
  */
 /**
  * `sink` decides where the captured PCM goes. The Chromium path relays it to
@@ -77,14 +85,16 @@ const CAPTURE_STATS_MS = 5000;
  * stdin, so ffmpeg timestamps audio and video off one clock instead of two.
  */
 export function startCapture(
+  slot: ShareSlot,
   win: BrowserWindow,
   processId: number | null,
   sink?: (chunk: Buffer) => void,
 ): void {
-  stopCapture();
+  stopCapture(slot);
 
   const Ctor = loadCtor();
-  capture = new Ctor();
+  const capture = new Ctor();
+  let gapTimer: ReturnType<typeof setInterval> | null = null;
 
   // Wall-clock time the audio relayed so far reaches (see audio-gaps.ts), and
   // what the log reports every few seconds: how much of real time arrived,
@@ -95,7 +105,7 @@ export function startCapture(
   let gaps = 0;
   let statsSince = performance.now();
   const relay = (chunk: Buffer) => {
-    if (!win.isDestroyed()) win.webContents.send('zoia:audio:chunk', chunk);
+    if (!win.isDestroyed()) win.webContents.send(IPC.audioChunk, slot, chunk);
   };
 
   const onChunk = (chunk: Buffer) => {
@@ -115,7 +125,7 @@ export function startCapture(
       if (now - statsSince >= CAPTURE_STATS_MS) {
         const elapsed = now - statsSince;
         console.log(
-          `[audio-capture] ${(elapsed / 1000).toFixed(0)}s: ` +
+          `[audio-capture ${slot}] ${(elapsed / 1000).toFixed(0)}s: ` +
             `${receivedMs.toFixed(0)}ms delivered (${((receivedMs / elapsed) * 100).toFixed(1)}% of real time), ` +
             `${filledMs.toFixed(0)}ms of gaps filled with silence in ${gaps} gaps`,
         );
@@ -131,7 +141,7 @@ export function startCapture(
       // keepalive learned to step around. setImmediate runs after that I/O.
       setImmediate(() => {
         const fill = silenceToFillMs(coveredUntil, performance.now());
-        if (fill === 0 || !capture) return;
+        if (fill === 0 || captures.get(slot)?.capture !== capture) return;
         // Whole sample frames only (4 bytes: two 16-bit channels).
         const bytes = Math.floor((fill * BYTES_PER_MS) / 4) * 4;
         relay(Buffer.alloc(bytes));
@@ -142,6 +152,7 @@ export function startCapture(
     }, GAP_CHECK_MS);
   }
 
+  captures.set(slot, { capture, gapTimer });
   if (processId !== null) {
     capture.start(processId, true, onChunk);
   } else {
@@ -149,9 +160,10 @@ export function startCapture(
   }
 }
 
-export function stopCapture(): void {
-  if (gapTimer) clearInterval(gapTimer);
-  gapTimer = null;
-  capture?.stop();
-  capture = null;
+export function stopCapture(slot: ShareSlot): void {
+  const current = captures.get(slot);
+  if (!current) return;
+  captures.delete(slot);
+  if (current.gapTimer) clearInterval(current.gapTimer);
+  current.capture.stop();
 }
