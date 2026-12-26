@@ -44,6 +44,7 @@ import SettingsDialog, { type Section as SettingsSection } from './components/Se
 import ReleaseNotesDialog from './components/ReleaseNotesDialog';
 import Splash from './components/Splash';
 import type { StatusStat, StatusTone } from './components/StatusLight';
+import type { SourceLabel } from './livekit/views';
 import { WHIP_SUFFIX, useRoom, type RoomMember } from './livekit/useRoom';
 import { useGpuBroadcast } from './livekit/useGpuBroadcast';
 import { useVoice } from './voice/useVoice';
@@ -182,8 +183,10 @@ export default function App({ preview = false }: { preview?: boolean }) {
       .then(setElevated)
       .catch(() => {});
   }, []);
-  // Your screen share, for the live card: what it is and since when.
-  const [liveSource, setLiveSource] = useState<string | null>(null);
+  // Your screen share, for the live card: what was picked and since when.
+  // Never cleared: switching, or trying another encoder, passes through idle,
+  // and what is picked next replaces it.
+  const [pickedSource, setPickedSource] = useState<SourceLabel | null>(null);
   const [liveSince, setLiveSince] = useState<number | null>(null);
   const [maxChannels, setMaxChannels] = useState(0);
   const [channelCeiling, setChannelCeiling] = useState(0);
@@ -318,6 +321,7 @@ export default function App({ preview = false }: { preview?: boolean }) {
   // By what it shows rather than its state, so a switch does not blink it off.
   const { second } = room;
   const secondLive = second.info !== null;
+  const mainLabel = room.mainLabel ?? pickedSource;
   const isLive = screenLive || secondLive || cameraLive;
   // What people outside the channel see of it (ADR 0056): the screen when it
   // is shared, else the camera, as your own thumbnail shows it.
@@ -1018,7 +1022,6 @@ export default function App({ preview = false }: { preview?: boolean }) {
   useEffect(() => {
     if (screenIdle) {
       setLiveSince(null);
-      setLiveSource(null);
     } else if (screenLive) {
       setLiveSince((since) => since ?? Date.now());
     }
@@ -1057,8 +1060,8 @@ export default function App({ preview = false }: { preview?: boolean }) {
 
   async function handlePick(source: SourceInfo) {
     setPickerOpen(false);
-    // For the live card: what is going out, in words.
-    setLiveSource(source.name || null);
+    // For the live card, where the room does not know it (room.mainLabel).
+    setPickedSource({ sourceName: source.name, sourceKind: source.kind });
     // Already sharing a screen means this is a source switch, and the stage is
     // ours to keep — dropping and re-claiming it would put the viewer's
     // picture out for no reason, and briefly offer the stage to someone else.
@@ -1459,7 +1462,7 @@ export default function App({ preview = false }: { preview?: boolean }) {
                               closeButton={closeButton}
                               name={status.deviceName ?? t('common.you')}
                               identity={myIdentity}
-                              source={secondLive ? liveSource : null}
+                              source={secondLive ? mainLabel?.sourceName : null}
                               // Your camera alone is shown whatever the preview:
                               // it is always in your grid, to be seen.
                               showPreview={showPreview || !screenLive}
@@ -1612,7 +1615,8 @@ export default function App({ preview = false }: { preview?: boolean }) {
             onCamera: () => void toggleCamera(),
             onStopAll: () => void stopSharing(),
             live: {
-              source: liveSource,
+              source: mainLabel?.sourceName || null,
+              kind: mainLabel?.sourceKind ?? null,
               since: liveSince,
               encoder: encoderTag(gpuLive || room.nativeLive),
               watching: viewerIds.size,
@@ -1622,6 +1626,7 @@ export default function App({ preview = false }: { preview?: boolean }) {
             second: second.info
               ? {
                   source: second.info.source.name || null,
+                  kind: second.info.source.kind,
                   since: second.info.since,
                   encoder: encoderTag(second.info.gpu),
                   onStop: () => void second.stop(),

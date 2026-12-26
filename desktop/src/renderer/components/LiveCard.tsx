@@ -1,3 +1,4 @@
+import type { SourceKind } from '../livekit/views';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useCameraDevices } from '../livekit/useCamera';
@@ -9,6 +10,8 @@ import { useT } from '../i18n';
 export interface SidebarScreen {
   /** The window or screen's name, when known. */
   source: string | null;
+  /** A whole monitor or one window; null while that is not known. */
+  kind: SourceKind | null;
   /** When it went live, in ms since the epoch; kept across a switch. */
   since: number | null;
   /** What encodes it, where that was a choice; null where there is none. */
@@ -84,12 +87,8 @@ export default function LiveCard({
         </span>
       )}
 
-      {screen && (
-        <ScreenRow screen={screen} title={t('live.screenRow')} stop={t('live.stopScreen')} />
-      )}
-      {second && (
-        <ScreenRow screen={second} title={t('live.secondRow')} stop={t('live.stopSecond')} />
-      )}
+      {screen && <ScreenRow screen={screen} />}
+      {second && <ScreenRow screen={second} />}
 
       {camera && <CameraRow camera={camera} />}
 
@@ -110,26 +109,21 @@ export default function LiveCard({
   );
 }
 
-function ScreenRow({
-  screen,
-  title,
-  stop,
-}: {
-  screen: SidebarScreen;
-  title: string;
-  stop: string;
-}) {
+/** What is shared comes first, by its own name: with two, that is what tells them apart. */
+function ScreenRow({ screen }: { screen: SidebarScreen }) {
   const t = useT();
+  const name = screen.source ?? t('live.screen');
+  const stop = t('live.stopNamed', { name });
   return (
     <div className="live-card-row">
-      <IconScreen />
+      {screen.kind === 'window' ? <IconWindow /> : <IconScreen />}
       <span className="live-card-row-text">
-        <b>
-          {title}
-          {screen.encoder && <span className="live-card-encoder">{screen.encoder}</span>}
+        <b className="live-card-name" title={name}>
+          {name}
         </b>
-        <span className="live-card-source" title={screen.source ?? undefined}>
-          {screen.source ?? t('live.screen')}
+        <span className="live-card-source">
+          {t(screen.kind === 'window' ? 'live.kindWindow' : 'live.kindScreen')}
+          {screen.encoder && <span className="live-card-encoder">{screen.encoder}</span>}
         </span>
       </span>
       <button
@@ -318,6 +312,22 @@ const stroke = {
   strokeLinecap: 'round' as const,
   strokeLinejoin: 'round' as const,
 };
+
+function IconWindow() {
+  return (
+    <svg
+      className="live-card-row-icon"
+      viewBox="0 0 24 24"
+      width="16"
+      height="16"
+      aria-hidden="true"
+      {...stroke}
+    >
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M3 9h18" />
+    </svg>
+  );
+}
 
 function IconScreen() {
   return (
