@@ -33,7 +33,7 @@ if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(expected)) {
 }
 
 let ok = true;
-for (const file of ['package.json', 'desktop/package.json']) {
+for (const file of ['package.json', 'desktop/package.json', 'web/package.json']) {
   const { version } = JSON.parse(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'));
   if (version !== expected) {
     console.error(`${file} says ${version}, but the tag says ${expected}.`);
@@ -45,7 +45,8 @@ if (!ok) {
   console.error(
     `\nBump both, commit, then re-tag:\n` +
       `  npm version ${expected} --no-git-tag-version\n` +
-      `  npm version ${expected} --no-git-tag-version --prefix desktop\n`,
+      `  npm version ${expected} --no-git-tag-version --prefix desktop\n` +
+      `  npm version ${expected} --no-git-tag-version --prefix web\n`,
   );
   process.exit(1);
 }
@@ -69,5 +70,7 @@ if (!summary || !body.trim()) {
   process.exit(1);
 }
 
-console.log(`Version ${expected} agrees across package.json and desktop/package.json.`);
+console.log(
+  `Version ${expected} agrees across package.json, desktop/package.json and web/package.json.`,
+);
 console.log(`changelog/${expected}.md is present.`);

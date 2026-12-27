@@ -3,7 +3,8 @@
 Conventions and invariants for anyone — human or agent — working on this repo.
 `CLAUDE.md` imports this file; it is the source of truth. Each area has its own
 `AGENTS.md` with what only matters there — read it before changing that area:
-[desktop/](desktop/AGENTS.md), [server/](server/AGENTS.md), [android/](android/AGENTS.md).
+[desktop/](desktop/AGENTS.md), [web/](web/AGENTS.md), [server/](server/AGENTS.md),
+[android/](android/AGENTS.md).
 
 ## What this is
 

@@ -146,6 +146,32 @@ jobs:
       - name: Main bundle parses
         run: node --check out/main/index.js
 
+  # The web client (ADR 0061) bundles desktop/src through an alias, so a change
+  # to the shared renderer is built here too. Its dependencies are its own: it
+  # needs the desktop's source, not the desktop's node_modules. Like the desktop
+  # job, eslint.config.js at the root ignores web/, and the root
+  # `prettier --check .` already covers its formatting.
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      # --ignore-scripts: nothing here needs a postinstall (ADR 0062).
+      - run: npm ci --ignore-scripts
+      - run: npm run lint
+      - run: npm test
+      - name: Typecheck, bundle and seal
+        run: npm run build
+      - name: A dependency with a known high severity advisory
+        run: npm audit --omit=dev --audit-level=high
+
   commitlint:
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'

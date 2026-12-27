@@ -17,8 +17,8 @@ when the release is published.
 1. **Check what kind of release it is.** `node scripts/classify-desktop-update.js HEAD` prints
    `asar` (in-app on Windows), `full` (installer needed) or `none`, the reasons, and for `asar`
    the minimum installed version. Macs always download the disk image, whatever it says.
-2. **Bump both versions**, kept equal:
-   `npm version patch --no-git-tag-version` and the same with `--prefix desktop`.
+2. **Bump all three versions**, kept equal:
+   `npm version patch --no-git-tag-version` and the same with `--prefix desktop` and `--prefix web`.
 3. **Write `changelog/<version>.md`** (format in `changelog/README.md`):
    - Start it with a `summary:` front-matter line: one sentence, shown in the update prompt.
    - Read the commits *and the diffs* since the previous tag

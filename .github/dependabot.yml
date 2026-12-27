@@ -45,6 +45,26 @@ updates:
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
 
+  # The web client has its own lockfile too. It bundles the desktop renderer,
+  # so the same pins apply: TypeScript and @types/node majors move with the
+  # desktop's, by hand.
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: 'build'
+      include: scope
+    groups:
+      dev-dependencies:
+        dependency-type: development
+    ignore:
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

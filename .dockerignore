@@ -1,0 +1,11 @@
+# What never belongs in an image build's context. node_modules in particular:
+# a host's native binaries must not shadow the ones npm ci installs inside.
+.git
+**/node_modules
+.env
+server/data
+web/dist
+coverage
+# The web client is built from desktop/src alone (see the Dockerfile).
+desktop/*
+!desktop/src
