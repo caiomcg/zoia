@@ -1,0 +1,427 @@
+/*
+ * The web client's layouts (ADR 0061). Every rule here is gated on the width
+ * of the viewport (the desktop's window is never under 960, so none of it
+ * matches there) or on a coarse pointer without hover. It overrides the
+ * renderer's styles.css; it does not edit it.
+ *
+ *   compact  < 600   one pane; the list of channels and chats is a drawer from
+ *                    the right, over it
+ *   medium   < 960   the list beside the pane (on the right, as on the desktop),
+ *                    which can fold to a rail
+ *   full    >= 960   the desktop's layout, untouched
+ */
+
+.zoia-menu,
+.zoia-rail-toggle,
+.zoia-scrim,
+.zoia-pill,
+.zoia-bubble {
+  display: none;
+}
+
+@media (max-width: 959px) {
+  :root[data-layout] .app {
+    box-sizing: border-box;
+    /* The dynamic viewport: 100% would include the browser's own bars. */
+    height: 100dvh;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+
+  :root[data-layout] .topbar {
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+
+  /* Room at the right of the bar, beside the bell, for the button that sits
+     over it: opening the list (a phone) or folding it (a tablet). */
+  :root[data-layout='compact'] .topbar-right,
+  :root[data-layout='medium'] .topbar-right {
+    padding-right: 40px;
+  }
+
+  .zoia-menu,
+  .zoia-rail-toggle {
+    position: fixed;
+    top: env(safe-area-inset-top, 0px);
+    z-index: 30;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 24px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .zoia-menu,
+  .zoia-rail-toggle {
+    right: env(safe-area-inset-right, 0px);
+  }
+
+  .zoia-menu:not([hidden]),
+  .zoia-rail-toggle:not([hidden]) {
+    display: block;
+  }
+}
+
+/* ---- compact ------------------------------------------------------------
+   The pane is always there. The list of channels and chats is a drawer from
+   the right, under the bar so the button that closes it stays reachable, and
+   open over the pane until a channel is chosen or the pane is tapped. */
+
+@media (max-width: 599px) {
+  :root[data-layout='compact'] {
+    --zoia-bar: 45px;
+  }
+
+  :root[data-layout='compact'] .topbar {
+    height: var(--zoia-bar);
+  }
+
+  :root[data-layout='compact'] .sidebar {
+    position: fixed;
+    top: calc(env(safe-area-inset-top, 0px) + var(--zoia-bar));
+    right: env(safe-area-inset-right, 0px);
+    bottom: env(safe-area-inset-bottom, 0px);
+    z-index: 20;
+    width: min(88vw, 360px);
+    padding-bottom: 0;
+    box-shadow: -8px 0 24px rgb(0 0 0 / 0.45);
+    transition:
+      transform 0.2s ease,
+      visibility 0.2s;
+  }
+
+  /* Closed: off screen, and out of the tab order. */
+  :root[data-layout='compact'][data-view='pane'] .sidebar {
+    transform: translateX(110%);
+    visibility: hidden;
+  }
+
+  :root[data-layout='compact'] .sidebar-resize {
+    display: none;
+  }
+
+  :root[data-layout='compact'] .zoia-scrim:not([hidden]) {
+    display: block;
+    position: fixed;
+    top: calc(env(safe-area-inset-top, 0px) + var(--zoia-bar));
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 19;
+    background: rgb(0 0 0 / 0.5);
+  }
+
+  /* The pane has the whole screen. */
+  :root[data-layout='compact'] .main {
+    padding: 8px;
+  }
+}
+
+@media (max-width: 599px) and (prefers-reduced-motion: reduce) {
+  :root[data-layout='compact'] .sidebar {
+    transition: none;
+  }
+}
+
+/* ---- the phone's voice pill -------------------------------------------
+   Floating over the pane while you are in a channel and the menu is shut.
+   Over the chat it rides above the composer. Folded, it is a bubble. */
+
+@media (max-width: 599px) {
+  :root[data-layout='compact'] {
+    --zoia-pill-bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+  }
+
+  :root[data-layout='compact'][data-pane='chat'] {
+    --zoia-pill-bottom: calc(env(safe-area-inset-bottom, 0px) + 92px);
+  }
+
+  :root[data-layout='compact'] .zoia-pill:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    position: fixed;
+    left: 50%;
+    bottom: var(--zoia-pill-bottom);
+    z-index: 15;
+    max-width: calc(100vw - 16px);
+    padding: 6px 8px 6px 2px;
+    translate: -50% 0;
+    border: 1px solid var(--border);
+    border-radius: 32px;
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
+    box-shadow: 0 6px 18px rgb(0 0 0 / 0.5);
+    /* Folding: it shrinks into the bubble, whose place is its origin (set from
+       the script), and grows back out of it. Quick and soft, nothing bounces. */
+    transition:
+      scale 0.28s cubic-bezier(0.3, 0.8, 0.2, 1),
+      opacity 0.2s ease,
+      box-shadow 0.15s ease,
+      visibility 0s;
+  }
+
+  :root[data-layout='compact'] .zoia-pill[data-open='false'] {
+    scale: 0.2;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      scale 0.28s cubic-bezier(0.5, 0, 0.8, 0.4),
+      opacity 0.2s ease 0.04s,
+      visibility 0s 0.28s;
+  }
+
+  :root[data-layout='compact'] .zoia-pill.settling,
+  :root[data-layout='compact'] .zoia-pill.dragging {
+    transition: none;
+  }
+
+  :root[data-layout='compact'] .zoia-pill.dragging {
+    box-shadow: 0 10px 26px rgb(0 0 0 / 0.6);
+  }
+
+  :root[data-layout='compact'] .zoia-pill-button,
+  :root[data-layout='compact'] .zoia-pill-fold,
+  :root[data-layout='compact'] .zoia-bubble {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  :root[data-layout='compact'] .zoia-pill-button {
+    width: 44px;
+    height: 44px;
+    flex: none;
+    border-radius: 50%;
+    background: var(--surface-2, rgb(255 255 255 / 0.08));
+  }
+
+  :root[data-layout='compact'] .zoia-pill-button:disabled {
+    opacity: 0.4;
+  }
+
+  :root[data-layout='compact'] .zoia-pill-button svg,
+  :root[data-layout='compact'] .zoia-bubble svg {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* Muted or deafened is red; sharing or camera on is lit; leaving is its own colour. */
+  :root[data-layout='compact'] .zoia-pill-button.mic.pressed,
+  :root[data-layout='compact'] .zoia-pill-button.deafen.pressed {
+    background: #3b2a2e;
+    color: #ff8a98;
+  }
+
+  :root[data-layout='compact'] .zoia-pill-button.camera.pressed {
+    background: var(--accent, #4f8cff);
+    color: #fff;
+  }
+
+  :root[data-layout='compact'] .zoia-pill-button.screen.pressed {
+    background: #ef4b5f;
+    color: #fff;
+  }
+
+  :root[data-layout='compact'] .zoia-pill-button.leave {
+    background: #ef4b5f;
+    color: #fff;
+  }
+
+  /* The handle to move it by: six dots, held and dragged. */
+  :root[data-layout='compact'] .zoia-pill-grip {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 44px;
+    flex: none;
+    color: var(--muted, #8a91a0);
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  :root[data-layout='compact'] .zoia-pill-grip svg {
+    width: 12px;
+    height: 20px;
+    fill: currentColor;
+    stroke: none;
+  }
+
+  /* Fold: a small round button with a chevron, the same family as the rest. */
+  :root[data-layout='compact'] .zoia-pill-fold {
+    width: 30px;
+    height: 30px;
+    flex: none;
+    margin-left: 2px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--text) 10%, transparent);
+    color: var(--muted, #8a91a0);
+  }
+
+  :root[data-layout='compact'] .zoia-pill-fold svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  :root[data-layout='compact'] .zoia-bubble:not([hidden]) {
+    display: flex;
+    position: fixed;
+    right: calc(env(safe-area-inset-right, 0px) + 12px);
+    bottom: var(--zoia-pill-bottom);
+    z-index: 15;
+    width: 48px;
+    height: 48px;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--surface) 97%, transparent);
+    box-shadow: 0 6px 18px rgb(0 0 0 / 0.5);
+    transition:
+      scale 0.28s cubic-bezier(0.3, 0.8, 0.2, 1) 0.05s,
+      opacity 0.2s ease 0.05s,
+      visibility 0s;
+  }
+
+  :root[data-layout='compact'] .zoia-bubble[data-open='false'] {
+    scale: 0.4;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      scale 0.18s ease,
+      opacity 0.15s ease,
+      visibility 0s 0.18s;
+  }
+
+  :root[data-layout='compact'] .zoia-bubble.pressed {
+    background: #3b2a2e;
+    color: #ff8a98;
+  }
+
+  :root[data-layout='compact'] .zoia-bubble-dot {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 10px;
+    height: 10px;
+    border: 2px solid var(--surface);
+    border-radius: 50%;
+    background: #3ec28f;
+  }
+}
+
+@media (max-width: 599px) and (prefers-reduced-motion: reduce) {
+  :root[data-layout='compact'] .zoia-pill,
+  :root[data-layout='compact'] .zoia-bubble {
+    transition: none !important;
+  }
+}
+
+/* ---- medium ------------------------------------------------------------- */
+
+@media (min-width: 600px) and (max-width: 959px) {
+  /* The list stays on the right, where the desktop has it; the renderer's own
+     collapsed state (avatars only) is the rail. */
+  :root[data-layout='medium'] .sidebar {
+    width: min(34vw, 280px);
+  }
+
+  :root[data-layout='medium'] .sidebar.collapsed {
+    width: 56px;
+  }
+
+  :root[data-layout='medium'] .sidebar-resize {
+    display: none;
+  }
+}
+
+/* ---- narrow list and composer -------------------------------------------
+   The list (88vw on a phone, 34vw on a tablet) is too narrow for icon + word
+   in each tab, and the composer's row too narrow for the box beside five
+   buttons. The tabs keep their words and lose the icons (the calendar's is
+   its whole label); the composer puts the box on a line of its own with the
+   buttons under it, send at the end. */
+
+@media (max-width: 959px) {
+  :root[data-layout] .sidebar-tabs button {
+    gap: 4px;
+    padding: 0 6px;
+  }
+
+  :root[data-layout] .sidebar-tabs button:not(.sidebar-cal) > svg {
+    display: none;
+  }
+
+  :root[data-layout] .sidebar-tabs button.sidebar-cal {
+    padding: 0 10px;
+  }
+}
+
+@media (max-width: 599px) {
+  :root[data-layout='compact'] .chat-composer-row {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  :root[data-layout='compact'] .chat-composer-row > .chat-input {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  :root[data-layout='compact'] .chat-composer-row > .chat-send {
+    margin-left: auto;
+  }
+}
+
+/* ---- touch ---------------------------------------------------------------
+   A finger needs 44px; hover is not a way to reach anything. */
+
+@media (max-width: 959px) and (hover: none) and (pointer: coarse) {
+  :root[data-layout] .channel,
+  :root[data-layout] .sidebar-tabs button,
+  :root[data-layout] .main-tab {
+    min-height: 44px;
+  }
+
+  /* The segmented control has a fixed height (the desktop's); with 44px
+     buttons inside it they stuck out of it. It grows to hold them. */
+  :root[data-layout] .sidebar-tabs {
+    height: auto;
+  }
+}
+
+/*
+ * The page is served by the server it signs in to (ADR 0061), so there is no
+ * address to ask for: the field arrives filled with this origin and stays out
+ * of sight. Web-only on purpose; the desktop needs it, and its source is shared.
+ */
+label[for='auth-server'],
+#auth-server {
+  /* !important: the renderer's own label and input rules are more specific. */
+  display: none !important;
+}
