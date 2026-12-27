@@ -28,7 +28,7 @@ record that supersedes it, so the history stays legible.
 | [0018](0018-local-audio-controls.md)                     | Local audio controls for camera and remote broadcasts         | accepted                                                                           |
 | [0019](0019-league-window-handoff.md)                    | Automatic League window handoff                               | superseded by 0022                                                                 |
 | [0020](0020-sender-audio-controls.md)                    | Sender-side audio controls replace the monitor                | accepted                                                                           |
-| [0021](0021-retire-the-browser-viewer.md)                | Retire the browser viewer                                     | accepted                                                                           |
+| [0021](0021-retire-the-browser-viewer.md)                | Retire the browser viewer                                     | superseded by 0061                                                                           |
 | [0022](0022-unified-league-streaming.md)                 | Unified League of Legends streaming and bidirectional handoff | accepted                                                                           |
 | [0023](0023-interface-languages.md)                      | Interface languages                                           | accepted                                                                           |
 | [0024](0024-resilient-gpu-broadcasting-pipeline.md)      | Resilient GPU broadcasting pipeline with opt-in fallback      | accepted                                                                           |
@@ -66,6 +66,8 @@ record that supersedes it, so the history stays legible.
 | [0058](0058-a-second-screen.md) | A second screen, encoded by whatever its owner chooses | proposed |
 | [0059](0059-myinstants-search-page.md) | Searching Myinstants through its page, not its JSON | proposed |
 | [0060](0060-sound-with-a-screen.md) | A shared screen's sound is chosen, and starts as none | proposed |
+| [0061](0061-web-client.md) | A web client, built from the desktop app's renderer | accepted |
+| [0062](0062-web-client-integrity.md) | Keeping the web client's code what we built: CSP, SRI, no machinery against someone who can write to the server | accepted |
 
 ## The two that explain the most
 
