@@ -379,6 +379,12 @@ export interface ZoiaBridge {
     emojiPanel(): Promise<void>;
     /** The OS this copy runs on; application audio is Windows-only. */
     platform: NodeJS.Platform;
+    /**
+     * True where capture is the browser's own `getDisplayMedia` (the web client): no
+     * ScreenCaptureKit, no window process, so audio is whatever the picker's "share audio"
+     * offers. Absent in the desktop app.
+     */
+    browserCapture?: boolean;
   };
   /** The interface language: the user's choice, and what it resolves to. */
   language: {

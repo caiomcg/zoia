@@ -502,6 +502,8 @@ export const pt: Messages = {
     'Esta tela vai sem som: a sua outra já envia o de um aplicativo, que seria ouvido em dobro.',
   'room.secondOnCpu':
     'A placa de vídeo não aceitou esta tela, então o processador está codificando.',
+  'room.browserNoAudio':
+    'Nenhum áudio foi compartilhado. Escolha uma aba (ou a tela, se o navegador permitir) e marque “Compartilhar áudio” para enviar som.',
   'room.macNoAudio':
     'No macOS não foi possível capturar o áudio do sistema, então o compartilhamento está sem som.',
   'room.macSystemAudio':
@@ -524,6 +526,8 @@ export const pt: Messages = {
   'picker.soundAllHint': 'Notificações, chamadas e todos os outros aplicativos também são ouvidos.',
   'picker.windows': 'Janelas',
   'picker.none': 'Nenhuma fonte encontrada.',
+  'picker.cannotShare':
+    'Este aparelho não consegue compartilhar a tela: os navegadores de celulares e tablets não permitem. Use um computador para transmitir; você continua podendo assistir.',
   'picker.quality': 'Qualidade',
   'picker.titleSecond': 'Compartilhar outra tela',
   'picker.encoder': 'Codificar com',

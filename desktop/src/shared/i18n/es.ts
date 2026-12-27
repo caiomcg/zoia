@@ -505,6 +505,8 @@ export const es: Messages = {
     'Esta pantalla va sin sonido: la otra ya envía el de una aplicación, que se oiría dos veces.',
   'room.secondOnCpu':
     'La tarjeta gráfica no aceptó esta pantalla, así que la codifica el procesador.',
+  'room.browserNoAudio':
+    'No se compartió audio. Elige una pestaña (o la pantalla, si el navegador lo permite) y marca «Compartir audio» para enviar sonido.',
   'room.macNoAudio':
     'En macOS no se pudo capturar el audio del sistema, así que se comparte sin sonido.',
   'room.macSystemAudio':
@@ -528,6 +530,8 @@ export const es: Messages = {
     'También se oyen las notificaciones, las llamadas y las demás aplicaciones.',
   'picker.windows': 'Ventanas',
   'picker.none': 'No hay fuentes que coincidan.',
+  'picker.cannotShare':
+    'Este dispositivo no puede compartir la pantalla: los navegadores de móviles y tabletas no lo permiten. Usa un ordenador para transmitir; puedes seguir viendo.',
   'picker.quality': 'Calidad',
   'picker.titleSecond': 'Compartir otra pantalla',
   'picker.encoder': 'Codificar con',
