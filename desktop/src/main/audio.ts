@@ -16,6 +16,7 @@ import type { BrowserWindow } from 'electron';
 import { createRequire } from 'node:module';
 import { silenceToFillMs } from './audio-gaps';
 import { BYTES_PER_MS } from './media-clock';
+import { createTurns, findWebviews } from './webview-audio';
 import { IPC, type ShareSlot } from '../shared/ipc';
 
 interface LoopbackCaptureInstance {
@@ -64,7 +65,12 @@ export const perAppAudioSupported = process.platform === 'win32';
 /** One capture for each screen shared: each carries its own application's sound (ADR 0058). */
 const captures = new Map<
   ShareSlot,
-  { capture: LoopbackCaptureInstance; gapTimer: ReturnType<typeof setInterval> | null }
+  {
+    capture: LoopbackCaptureInstance;
+    /** The app's WebView2, captured beside it (see webview-audio.ts). */
+    webviews: LoopbackCaptureInstance[];
+    gapTimer: ReturnType<typeof setInterval> | null;
+  }
 >();
 
 export function isRunning(): boolean {
@@ -152,12 +158,37 @@ export function startCapture(
     }, GAP_CHECK_MS);
   }
 
-  captures.set(slot, { capture, gapTimer });
-  if (processId !== null) {
-    capture.start(processId, true, onChunk);
-  } else {
+  const webviews: LoopbackCaptureInstance[] = [];
+  captures.set(slot, { capture, webviews, gapTimer });
+  if (processId === null) {
     capture.startSystemAudio(onChunk);
+    return;
   }
+
+  const heard = createTurns();
+  const fromSource = (source: number) => (chunk: Buffer) => {
+    if (heard(source, performance.now())) onChunk(chunk);
+  };
+  capture.start(processId, true, fromSource(0));
+
+  // Not awaited: the app's own sound does not wait for the lookup, and failing
+  // to find or capture a WebView2 leaves the share as it was without one.
+  void findWebviews(processId)
+    .then((pids) => {
+      for (const [index, pid] of pids.entries()) {
+        // The share may have stopped, or been replaced, during the lookup.
+        if (captures.get(slot)?.capture !== capture) return;
+        const webview = new Ctor();
+        webview.start(pid, true, fromSource(index + 1));
+        webviews.push(webview);
+        console.log(`[audio-capture ${slot}] also capturing WebView2 ${pid} of ${processId}`);
+      }
+    })
+    .catch((err: unknown) => {
+      console.warn(
+        `[audio-capture ${slot}] WebView2 audio unavailable: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
 }
 
 export function stopCapture(slot: ShareSlot): void {
@@ -165,5 +196,6 @@ export function stopCapture(slot: ShareSlot): void {
   if (!current) return;
   captures.delete(slot);
   if (current.gapTimer) clearInterval(current.gapTimer);
+  for (const webview of current.webviews) webview.stop();
   current.capture.stop();
 }
