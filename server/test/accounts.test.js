@@ -118,9 +118,11 @@ const signup = (email, password = PASSWORD) =>
   request(app).post('/api/signup').send({ email, password });
 
 /** Logs in on a fresh machine; the agent carries the session cookie. */
-async function login(email, password = PASSWORD, deviceName = 'Laptop') {
+async function login(email, password = PASSWORD, deviceName = 'Laptop', credential) {
   const agent = request.agent(app);
-  const res = await agent.post('/api/login').send({ email, password, deviceName });
+  const res = await agent
+    .post('/api/login')
+    .send({ email, password, deviceName, ...(credential === undefined ? {} : { credential }) });
   return { agent, res, id: res.body.deviceId, credential: res.body.deviceCredential };
 }
 
@@ -293,6 +295,46 @@ describe('logging in', () => {
     assert.equal(res.body.name, 'alice');
     assert.equal(res.body.role, 'user');
     assert.equal((await next.post('/api/token').send({})).status, 200);
+  });
+
+  test('a browser asks for no credential and is signed in by the cookie alone (ADR 0061)', async () => {
+    await signup('web@example.com');
+    const [account] = await accounts.list();
+    await accounts.approve(account.id, 'test');
+
+    const agent = request.agent(app);
+    const res = await agent.post('/api/login').send({
+      email: 'web@example.com',
+      password: PASSWORD,
+      deviceName: 'Safari',
+      credential: false,
+    });
+    assert.equal(res.status, 200);
+    assert.equal('deviceCredential' in res.body, false);
+    assert.ok(res.body.deviceId);
+    assert.equal(JSON.stringify(res.body).includes('zdev'), false);
+
+    // The session is the cookie: it reaches the API like any machine's.
+    assert.equal((await agent.get('/api/session')).body.status, 'active');
+    assert.equal((await agent.post('/api/token').send({})).status, 200);
+
+    // It is a machine like any other: listed, and revocable from the list.
+    const list = await agent.get('/api/devices');
+    assert.deepEqual(
+      list.body.devices.map((d) => [d.id, d.name, d.current]),
+      [[res.body.deviceId, 'Safari', true]],
+    );
+    assert.equal((await agent.post('/api/device/forget')).status, 200);
+    assert.equal((await agent.get('/api/session')).status, 401);
+  });
+
+  test('only an explicit false drops the credential, so the app is never short of one', async () => {
+    await signup('app@example.com');
+    for (const credential of [undefined, true, 'false', 0, null]) {
+      const { res } = await login('app@example.com', PASSWORD, 'PC', credential);
+      assert.equal(res.status, 200);
+      assert.match(res.body.deviceCredential, /^zdev/, `credential: ${String(credential)}`);
+    }
   });
 
   test('disabling someone cuts every machine of theirs off on its next request', async () => {

@@ -27,6 +27,8 @@ The Node app: accounts, LiveKit tokens, chat, schedule and the addon API. Root
 | `src/addon-routes.js` | The addon API, `/api/addon/v1`, every route behind one permission |
 | `src/addon-admin.js` | The super admin's addon routes: install from GitHub, enable, settings |
 | `src/scylla.js` | Connects to ScyllaDB, creates the keyspace, applies its schema |
+| `src/web-client.js` | Serves the web client under `/app/`: only the files of the build, with the ADR 0062 headers (ADR 0061, 0062) |
+| `src/csp-report.js` | `POST /api/csp-report`, where browsers report policy violations (ADR 0062) |
 | `bin/keytool.js` | CLI on the server: the super admin, reset codes, devices, backups |
 | `public/` | The static landing page. Plain ESM, no build step, no framework |
 | `data/zoia.db` | Every credential and identity (ADR 0032). Gitignored, never deployed over |

@@ -28,6 +28,8 @@ import { createAddonHostClient } from './addon-host.js';
 import { BOT_PREFIX, isBotIdentity } from './token.js';
 import { KICK_GRACE_MS, MOVE_TOPIC, kick } from './idle.js';
 import { createPresence } from './presence.js';
+import { cspReportRoute } from './csp-report.js';
+import { createWebClient } from './web-client.js';
 import { createPreviews, isJpeg, PREVIEW_MAX_BYTES } from './previews.js';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -468,9 +470,13 @@ export function createApp({
     accountStore.touch(account.id);
     logger.info(`[account] ${account.id} signed in on device ${record.id}`);
     // The credential is returned exactly once; the app keeps it in the OS
-    // keychain so the password is typed once per machine.
+    // keychain so the password is typed once per machine. A browser has no
+    // keychain, and a credential held by page script is a long-lived secret
+    // that one injected script could read where the httpOnly cookie cannot be
+    // (ADR 0061), so it asks for none with `credential: false` and gets the
+    // session alone. Only that exact value: anything else is the app's login.
     res.json({
-      deviceCredential: raw,
+      ...(req.body?.credential === false ? {} : { deviceCredential: raw }),
       deviceId: record.id,
       ...(await describe(await deviceUser(record))),
     });
@@ -1495,6 +1501,23 @@ export function createApp({
     '/api/gifs',
     gifRoutes({ apiKey: config.gifs?.apiKey, requireSession, limit: config.gifs?.limit }),
   );
+
+  // Where browsers report Content-Security-Policy violations (ADR 0062).
+  app.use('/api/csp-report', cspReportRoute({ logger }));
+
+  // The web client under /app/ (ADR 0061): only the files of its build, with the
+  // policy's headers. Absent in a checkout that has not built it.
+  const webClient = createWebClient({
+    dir: config.web?.dir,
+    wsUrl: config.livekit?.wsUrl,
+  });
+  if (webClient) {
+    // Express matches '/app' for '/app/' as well; only the bare path redirects.
+    app.get('/app', (req, res, next) =>
+      req.path === '/app' ? res.redirect(308, '/app/') : next(),
+    );
+    app.use('/app/', webClient.router);
+  }
 
   // maxAge 0 with etags means the browser revalidates and gets a 304 when
   // nothing changed. An hour of caching meant a deploy did not reach anyone
