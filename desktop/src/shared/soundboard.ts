@@ -13,8 +13,14 @@
 /** Everyone's soundboard plays arrive on this topic, from the person who played. */
 export const SOUNDBOARD_TOPIC = 'zoia.soundboard';
 
-/** Myinstants' search, which answers JSON. Not a documented API: see ADR 0040. */
-export const MYINSTANTS_SEARCH = 'https://www.myinstants.com/api/v1/instants/';
+/**
+ * Myinstants' search page, read as anyone's browser gets it: its JSON answers
+ * only to a token now (ADR 0059). In English, which parseSoundPage relies on.
+ */
+export const MYINSTANTS_SEARCH = 'https://www.myinstants.com/en/search/';
+
+/** How many sounds Myinstants puts on a page. Only the last page has fewer. */
+export const SOUNDS_PER_PAGE = 36;
 
 /** Where Myinstants keeps its files: the only place a sound is fetched from. */
 const SOUND_ORIGIN = 'https://www.myinstants.com';
@@ -94,12 +100,11 @@ export function soundSeconds(value: unknown): number | undefined {
   return Math.max(MIN_SOUND_SECONDS, Math.round(value * 10) / 10);
 }
 
-/** A sound from Myinstants or from a message, or null if any of it is wrong. */
+/** A sound from Myinstants' page or from a message, or null if any of it is wrong. */
 export function parseSound(value: unknown): Sound | null {
   if (!value || typeof value !== 'object') return null;
   const raw = value as Record<string, unknown>;
-  // Myinstants calls the file `sound`; what Zoia keeps and sends calls it `url`.
-  const url = raw.url ?? raw.sound;
+  const { url } = raw;
   if (!isSoundSlug(raw.slug) || !isSoundUrl(url) || typeof raw.name !== 'string') return null;
   // By code points, so a name ending in an emoji is not cut through it.
   const name = [...raw.name.trim()].slice(0, MAX_NAME).join('').trim();
@@ -130,17 +135,54 @@ export function parseSoundList(raw: string | null, max: number): Sound[] {
 
 /** The search link for `query`, page `page` (from 1). */
 export function searchUrl(query: string, page: number): string {
-  const params = new URLSearchParams({ format: 'json', name: query.trim() });
+  const params = new URLSearchParams({ name: query.trim() });
   if (page > 1) params.set('page', String(page));
   return `${MYINSTANTS_SEARCH}?${params}`;
 }
 
-/** What Myinstants answered, as sounds Zoia can play. Anything unreadable is left out. */
-export function parseSoundPage(body: unknown, page: number): SoundPage {
-  const raw = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
-  const results = Array.isArray(raw.results) ? raw.results : [];
-  const sounds = results.map(parseSound).filter((sound): sound is Sound => sound !== null);
-  return { sounds, next: typeof raw.next === 'string' && raw.next ? page + 1 : null };
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"' };
+
+/** Text as written in HTML, with the few escapes Myinstants uses undone, once. */
+function unescapeHtml(text: string): string {
+  return text.replace(
+    /&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|(amp|lt|gt|quot));/gi,
+    (all, hex, dec, name) => {
+      if (name) return ENTITIES[name.toLowerCase()] ?? all;
+      const code = hex ? parseInt(hex, 16) : Number(dec);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : all;
+    },
+  );
+}
+
+/**
+ * Myinstants' search page, as sounds Zoia can play. A sound that cannot be
+ * read is left out; null when the page is not one this knows how to read, so
+ * a change to it shows as a search that failed and not as nothing found.
+ */
+export function parseSoundPage(html: string, page: number): SoundPage | null {
+  const cards = html.split('<div class="instant">').slice(1);
+  if (cards.length === 0) {
+    // Past the last page it answers a bare "Not Found", which on the first
+    // would mean the search has moved.
+    const none = page > 1 || html.includes('<h2>No results for');
+    return none ? { sounds: [], next: null } : null;
+  }
+  const sounds = cards.map(parseCard).filter((sound): sound is Sound => sound !== null);
+  if (sounds.length === 0) return null;
+  return { sounds, next: cards.length >= SOUNDS_PER_PAGE ? page + 1 : null };
+}
+
+/** One sound of the search page: its button, and the link with its name. */
+function parseCard(card: string): Sound | null {
+  const file = /\bonclick="play\('([^']+)'/.exec(card)?.[1];
+  const link = /<a href="\/en\/instant\/([^"/]+)\/"[^>]*>([^<]*)<\/a>/.exec(card);
+  if (!file || !link) return null;
+  return parseSound({
+    slug: link[1],
+    name: unescapeHtml(link[2] ?? ''),
+    url: SOUND_ORIGIN + file,
+    color: /background-color:\s*#([0-9a-f]{6})\b/i.exec(card)?.[1],
+  });
 }
 
 /** The message that plays `sound` for everyone in the room. */

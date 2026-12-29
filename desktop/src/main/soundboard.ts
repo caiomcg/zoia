@@ -36,8 +36,14 @@ export async function search(query: string, page: number): Promise<SoundPage | n
     const response = await net.fetch(searchUrl(query, page), {
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!response.ok) return null;
-    return parseSoundPage(await response.json(), page);
+    // Nothing found, and a page past the last, are both a 404 with a page to read.
+    if (!response.ok && response.status !== 404) {
+      console.warn(`[soundboard] search failed: HTTP ${response.status}`);
+      return null;
+    }
+    const found = parseSoundPage(await response.text(), page);
+    if (!found) console.warn('[soundboard] search failed: Myinstants changed its page');
+    return found;
   } catch (err) {
     console.warn(`[soundboard] search failed: ${(err as Error)?.message ?? err}`);
     return null;
