@@ -76,3 +76,26 @@ export function insertText(
   if (next.length > max) return null;
   return { text: next, caret: start + insert.length };
 }
+
+/**
+ * One emoji as it is drawn: a flag, a keycap, or a pictograph shown as an
+ * emoji (by default or with FE0F), with its skin tone, tags and any ZWJ
+ * joins. ©, ® and ™ without FE0F are text and stay out.
+ */
+const ONE_EMOJI =
+  '(?:\\p{RI}\\p{RI}|[#*0-9]\\uFE0F?\\u20E3|(?:\\p{Emoji_Presentation}|\\p{Extended_Pictographic}\\uFE0F)\\p{EMod}?[\\u{E0020}-\\u{E007F}]*(?:\\u200D\\p{Extended_Pictographic}\\uFE0F?\\p{EMod}?)*)';
+const EMOJI_RUN = new RegExp(`(?:${ONE_EMOJI})+`, 'gu');
+
+/** `text` cut into its runs of emoji and the text between them, in order. */
+export function splitEmoji(text: string): { text: string; emoji: boolean }[] {
+  const parts: { text: string; emoji: boolean }[] = [];
+  let last = 0;
+  for (const match of text.matchAll(EMOJI_RUN)) {
+    const at = match.index;
+    if (at > last) parts.push({ text: text.slice(last, at), emoji: false });
+    parts.push({ text: match[0], emoji: true });
+    last = at + match[0].length;
+  }
+  if (last < text.length) parts.push({ text: text.slice(last), emoji: false });
+  return parts;
+}

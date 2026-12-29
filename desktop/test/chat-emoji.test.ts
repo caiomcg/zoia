@@ -10,6 +10,7 @@ import {
   QUICK_REACTIONS,
   insertText,
   pushRecent,
+  splitEmoji,
   searchEmoji,
 } from '../src/renderer/chat/emoji.ts';
 import { customAt, customName, nameFromFile } from '../src/renderer/chat/custom-emoji.ts';
@@ -96,5 +97,27 @@ describe('custom emoji as text', () => {
     assert.equal(nameFromFile('ação!!.png'), 'acao');
     assert.equal(nameFromFile('x.png'), '');
     assert.equal(nameFromFile(`${'a'.repeat(40)}.png`).length, 32);
+  });
+});
+
+describe('splitEmoji', () => {
+  const runs = (text: string) => splitEmoji(text).map((p) => (p.emoji ? `[${p.text}]` : p.text));
+
+  test('cuts emoji runs out of the text around them', () => {
+    assert.deepEqual(runs('oi 😀 tudo bem? 👍🏽🎉'), ['oi ', '[😀]', ' tudo bem? ', '[👍🏽🎉]']);
+  });
+
+  test('keeps ZWJ sequences, flags and keycaps whole', () => {
+    assert.deepEqual(runs('a👩‍💻b🇧🇷c1️⃣'), ['a', '[👩‍💻]', 'b', '[🇧🇷]', 'c', '[1️⃣]']);
+  });
+
+  test('a text-style symbol is an emoji only with FE0F', () => {
+    assert.deepEqual(runs('© 2026 ™ 10:30'), ['© 2026 ™ 10:30']);
+    assert.deepEqual(runs('❤️ e ❤'), ['[❤️]', ' e ❤']);
+  });
+
+  test('text without emoji is one part, and empty text none', () => {
+    assert.deepEqual(runs('só texto'), ['só texto']);
+    assert.deepEqual(splitEmoji(''), []);
   });
 });
