@@ -29,6 +29,15 @@ const TAB_ICON: Record<EmojiGroup, string> = {
 
 type Section = 'recent' | 'custom' | EmojiGroup;
 
+/** A drawn plus, which sits in the middle of its button whatever the font. */
+function PlusIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <path d="M8 2v12M2 8h12" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 /**
  * Every emoji, for a message and for a reaction alike: a search by name, the
  * ones you used last, this server's own (ADR 0057) with a way to add one,
@@ -182,7 +191,7 @@ export default function EmojiPicker({
           title={t('emoji.add.title')}
           aria-label={t('emoji.add.title')}
         >
-          +
+          <PlusIcon />
         </button>
       </div>
       {!found && (
@@ -267,7 +276,7 @@ export default function EmojiPicker({
                   title={t('emoji.add.title')}
                   aria-label={t('emoji.add.title')}
                 >
-                  +
+                  <PlusIcon />
                 </button>
               </div>
             </section>

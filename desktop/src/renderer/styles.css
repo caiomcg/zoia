@@ -6463,6 +6463,8 @@ button.danger:active:not(:disabled),
 
 /* The last cell of the emoji grid: the system picker, with all the rest. */
 .emoji-grid .emoji-more {
+  display: grid;
+  place-items: center;
   font-weight: 700;
   color: var(--muted);
 }
@@ -6602,7 +6604,7 @@ button.danger:active:not(:disabled),
 }
 
 .chat-reaction-card-emoji {
-  font-size: 28px;
+  font-size: 40px;
   line-height: 1.1;
 }
 
@@ -6900,7 +6902,7 @@ button.danger:active:not(:disabled),
 }
 
 .chat-emoji-picker .emoji-grid button {
-  font-size: 20px;
+  font-size: 24px;
   cursor: pointer;
 }
 
@@ -6957,8 +6959,11 @@ button.danger:active:not(:disabled),
 }
 
 .chat-emoji-add {
+  display: grid;
+  flex: none;
+  place-items: center;
   width: 32px;
-  font-size: 18px;
+  padding: 0;
   color: var(--muted);
   background: transparent;
   border: 1px solid var(--border);
@@ -7013,8 +7018,8 @@ button.danger:active:not(:disabled),
 }
 
 .chat-emoji-picker .emoji-grid button .custom-emoji {
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
 }
 
 /* One of this server's emoji (ADR 0057), the size of the text it is in. */
@@ -7033,8 +7038,8 @@ button.danger:active:not(:disabled),
 }
 
 .chat-reaction-card-emoji .custom-emoji {
-  width: 32px;
-  height: 32px;
+  width: 48px;
+  height: 48px;
 }
 
 .chat-message .chat-react-pick .chat-react-more {
