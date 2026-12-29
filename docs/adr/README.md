@@ -64,6 +64,7 @@ record that supersedes it, so the history stays legible.
 | [0056](0056-seeing-a-channel-from-outside.md) | Seeing a channel from outside: voice state and broadcast previews | proposed |
 | [0057](0057-custom-emoji.md) | Every emoji, for reactions too, and a server's own | proposed |
 | [0058](0058-a-second-screen.md) | A second screen, encoded by whatever its owner chooses | proposed |
+| [0059](0059-myinstants-search-page.md) | Searching Myinstants through its page, not its JSON | proposed |
 
 ## The two that explain the most
 

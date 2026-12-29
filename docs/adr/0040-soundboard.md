@@ -4,6 +4,8 @@
 - **Date:** 2026-10-28
 - **Amended by** [ADR 0046](0046-entrance-sounds.md): a sound of your own may also play as you
   arrive, under rules and a volume of its own
+- **Amended by** [ADR 0059](0059-myinstants-search-page.md): the search reads Myinstants' page,
+  since its JSON now asks for a token
 
 ## Context
 
