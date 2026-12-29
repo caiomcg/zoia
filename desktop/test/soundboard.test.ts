@@ -27,6 +27,7 @@ import {
   removePad,
   renamePad,
   searchUrl,
+  SOUNDS_PER_PAGE,
   encodeEntranceAttribute,
   MAX_ENTRANCE_SECONDS,
   MAX_SOUND_SECONDS,
@@ -93,11 +94,11 @@ describe('isSoundUrl', () => {
 });
 
 describe('parseSound', () => {
-  test("reads Myinstants' answer and Zoia's own the same", () => {
+  test('reads a sound, and what it read the same again', () => {
     const fromSearch = parseSound({
       name: ' BRUH ',
       slug: 'bruh',
-      sound: `${FILES}movie_1.mp3`,
+      url: `${FILES}movie_1.mp3`,
       color: 'ffff33',
     });
     assert.deepEqual(fromSearch, {
@@ -128,28 +129,84 @@ describe('parseSound', () => {
 describe('search', () => {
   test('the query is trimmed and encoded, and only a later page is numbered', () => {
     const first = new URL(searchUrl(' faustão & cia ', 1));
-    assert.equal(first.origin + first.pathname, 'https://www.myinstants.com/api/v1/instants/');
+    assert.equal(first.origin + first.pathname, 'https://www.myinstants.com/en/search/');
     assert.equal(first.searchParams.get('name'), 'faustão & cia');
-    assert.equal(first.searchParams.get('format'), 'json');
     assert.equal(first.searchParams.get('page'), null);
     assert.equal(new URL(searchUrl('a', 3)).searchParams.get('page'), '3');
   });
 
-  test('a page keeps what can be played, and says whether there is another', () => {
-    const page = parseSoundPage(
+  // A sound as Myinstants' search page has it, less the share buttons.
+  const card = (slug: string, name: string, file = `/media/sounds/${slug}.mp3`) => `
+<div class="instant">
+<div class="circle small-button-background" style="background-color:#FFff33;"></div>
+<button class="small-button" onclick="play('${file}', 'loader-1', '${slug}')" title="Play ${name} sound" type="button"></button>
+<div class="small-button-shadow"></div>
+<a href="/en/instant/${slug}/" class="instant-link link-secondary">${name}</a>
+<button type="button" onclick="copyInstantLink('https://www.myinstants.com/en/instant/${slug}/', '${slug}')"></button>
+</div>`;
+  const results = (...cards: string[]) =>
+    `<html><div id="instants_container">${cards.join('')}</div></html>`;
+
+  test('a sound is read with its name, file and colour', () => {
+    assert.deepEqual(
+      parseSoundPage(results(card('bruh', 'BRUH', '/media/sounds/movie_1.mp3')), 1),
       {
-        next: 'https://www.myinstants.com/api/v1/instants/?page=3',
-        results: [sound('a'), { slug: 'b', name: 'B', sound: 'https://evil.example/b.mp3' }],
+        sounds: [{ slug: 'bruh', name: 'BRUH', url: `${FILES}movie_1.mp3`, color: 'FFff33' }],
+        next: null,
       },
-      2,
+    );
+  });
+
+  test('a name is shown as written, not as HTML has it, and is unescaped once', () => {
+    const names = parseSoundPage(
+      results(
+        card('a', 'Rock &#x27;n&#39; Roll &amp; &quot;café&quot;'),
+        card('b', '&amp;lt;b&amp;gt;'),
+        card('c', '&#xFFFFFF;'),
+      ),
+      1,
+    )?.sounds.map((s) => s.name);
+    assert.deepEqual(names, [`Rock 'n' Roll & "café"`, '&lt;b&gt;', '&#xFFFFFF;']);
+  });
+
+  test('a sound that cannot be played is left out, and does not take from its neighbour', () => {
+    const page = parseSoundPage(
+      results(
+        card('a', 'A'),
+        card('b', 'B', '//evil.example/b.mp3'),
+        card('c', 'C', '@evil.example/media/sounds/c.mp3'),
+        '<div class="instant"><a href="/en/instant/d/">D</a></div>',
+        card('e', 'E'),
+      ),
+      1,
     );
     assert.deepEqual(
-      page.sounds.map((s) => s.slug),
-      ['a'],
+      page?.sounds.map((s) => [s.slug, s.url]),
+      [
+        ['a', `${FILES}a.mp3`],
+        ['e', `${FILES}e.mp3`],
+      ],
     );
-    assert.equal(page.next, 3);
-    assert.equal(parseSoundPage({ next: null, results: [] }, 1).next, null);
-    assert.deepEqual(parseSoundPage('nonsense', 1), { sounds: [], next: null });
+  });
+
+  test('a full page has another after it, even if a sound on it was left out', () => {
+    const full = Array.from({ length: SOUNDS_PER_PAGE }, (_, i) => card(`s${i}`, `S${i}`));
+    assert.equal(parseSoundPage(results(...full), 2)?.next, 3);
+    assert.equal(parseSoundPage(results(...full.slice(1)), 2)?.next, null);
+    full[0] = card('bad', 'Bad', '/elsewhere.mp3');
+    assert.equal(parseSoundPage(results(...full), 1)?.next, 2);
+  });
+
+  test('nothing found, and a page past the last, are empty and not a failure', () => {
+    const empty = { sounds: [], next: null };
+    assert.deepEqual(parseSoundPage('<h2>No results for &quot;zzz&quot;</h2>', 1), empty);
+    assert.deepEqual(parseSoundPage('<h1>Not Found</h1>', 8), empty);
+  });
+
+  test('a page this cannot read is a failure, not nothing found', () => {
+    assert.equal(parseSoundPage('<h1>Not Found</h1>', 1), null);
+    assert.equal(parseSoundPage('{"detail":"no"}', 1), null);
+    assert.equal(parseSoundPage(results('<div class="instant">new markup</div>'), 1), null);
   });
 });
 
