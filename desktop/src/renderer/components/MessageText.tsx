@@ -8,6 +8,7 @@ import {
   type ListBlock,
 } from '../chat/format';
 import { useT } from '../i18n';
+import { splitEmoji } from '../chat/emoji';
 import { CustomEmojiImage } from '../chat/useCustomEmoji';
 
 /** Hidden until clicked, as a spoiler in Discord; clicked again, it stays shown. */
@@ -51,7 +52,19 @@ function renderInline(nodes: Inline[], options: InlineOptions): ReactNode {
   return nodes.map((node, index) => {
     switch (node.kind) {
       case 'text':
-        return <Fragment key={index}>{node.text}</Fragment>;
+        return (
+          <Fragment key={index}>
+            {splitEmoji(node.text).map((part, at) =>
+              part.emoji ? (
+                <span key={at} className="message-emoji">
+                  {part.text}
+                </span>
+              ) : (
+                part.text
+              ),
+            )}
+          </Fragment>
+        );
       case 'bold':
         return <strong key={index}>{renderInline(node.children, options)}</strong>;
       case 'italic':

@@ -7007,6 +7007,20 @@ button.danger:active:not(:disabled),
   vertical-align: -0.3em;
 }
 
+/* In a message's text, every emoji, standard or the server's, is drawn at
+   24px; reactions keep their own size. */
+.chat-body .message-emoji {
+  font-size: 24px;
+  line-height: 1;
+  vertical-align: -0.15em;
+}
+
+.chat-body .custom-emoji {
+  width: 24px;
+  height: 24px;
+  vertical-align: -0.35em;
+}
+
 .chat-reaction-emoji .custom-emoji {
   width: 16px;
   height: 16px;
