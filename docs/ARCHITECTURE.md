@@ -64,10 +64,10 @@ Two properties are deliberate and were settled by measurement:
   hard latency ceiling drops the oldest frames so the A/V offset stays bounded instead of
   growing all session. Both are counted and shown in the UI.
 
-Sharing a **screen** sends no audio, on purpose. A screen has no owning process, so the only
-audio it could carry is the whole system mix — every notification and every other app —
-which is exactly what this design exists to avoid. Windows carry their process's audio;
-cameras carry a chosen microphone.
+A **screen** has no owning process, so whoever shares it chooses its sound: none, which is what
+it starts as, one application, or everything except Zoia
+([ADR 0060](adr/0060-sound-with-a-screen.md)). Windows carry their process's audio; cameras
+carry a chosen microphone.
 
 ## The hardware encoding path
 

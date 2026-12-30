@@ -20,9 +20,9 @@ import { createTurns, findWebviews } from './webview-audio';
 import { IPC, type ShareSlot } from '../shared/ipc';
 
 interface LoopbackCaptureInstance {
+  /** With `includeProcessTree` false: everything *except* that process and its children. */
   start(processId: number, includeProcessTree: boolean, callback: (chunk: Buffer) => void): void;
   stop(): void;
-  startSystemAudio(callback: (chunk: Buffer) => void): void;
 }
 
 // `import * as loopbackCaptureModule from 'loopback-capture'` produced a
@@ -81,11 +81,10 @@ const GAP_CHECK_MS = 20;
 const CAPTURE_STATS_MS = 5000;
 
 /**
- * Starts capturing one process's audio (or the whole system's, if `processId`
- * is null — the fallback for a screen source, which has no owning process).
- * The slot's previous capture is stopped first; the other slot's carries on.
- */
-/**
+ * Starts capturing one process's audio, or with 'all' everything the computer
+ * plays except Zoia. The slot's previous capture is stopped first; the other
+ * slot's carries on.
+ *
  * `sink` decides where the captured PCM goes. The Chromium path relays it to
  * the renderer over IPC; the NVENC path writes it straight into ffmpeg's
  * stdin, so ffmpeg timestamps audio and video off one clock instead of two.
@@ -93,7 +92,7 @@ const CAPTURE_STATS_MS = 5000;
 export function startCapture(
   slot: ShareSlot,
   win: BrowserWindow,
-  processId: number | null,
+  sound: number | 'all',
   sink?: (chunk: Buffer) => void,
 ): void {
   stopCapture(slot);
@@ -160,10 +159,16 @@ export function startCapture(
 
   const webviews: LoopbackCaptureInstance[] = [];
   captures.set(slot, { capture, webviews, gapTimer });
-  if (processId === null) {
-    capture.startSystemAudio(onChunk);
+  if (sound === 'all') {
+    // Zoia is left out, or everyone in the channel would hear themselves come
+    // back. Chromium plays from a child of this process, which the exclusion
+    // covers: measured on Windows 11 26300 with Electron playing a tone, the
+    // capture was the same with the tone on and off, while another program's
+    // sound arrived at full level.
+    capture.start(process.pid, false, onChunk);
     return;
   }
+  const processId = sound;
 
   const heard = createTurns();
   const fromSource = (source: number) => (chunk: Buffer) => {

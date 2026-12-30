@@ -46,6 +46,7 @@ import type {
   CustomEmoji,
   Birthday,
 } from '../shared/ipc';
+import type { ShareSound, SoundApp } from '../shared/share-sound';
 import type { SoundPage } from '../shared/soundboard';
 
 export interface ZoiaBridge {
@@ -179,6 +180,8 @@ export interface ZoiaBridge {
     league(): Promise<{ game: SourceInfo | null; client: SourceInfo | null }>;
     /** The open shareable windows, without thumbnails: cheap enough to poll. */
     windows(): Promise<SourceInfo[]>;
+    /** Applications whose sound can go with a shared screen; empty off Windows. */
+    soundApps(): Promise<SoundApp[]>;
   };
   /**
    * Browsers whose videos can reach a broadcast black, and the restart with
@@ -202,12 +205,11 @@ export interface ZoiaBridge {
       maxHeight?: number;
       /** Windows 11's yellow outline around the captured window. */
       showBorder?: boolean;
-      processId: number | null;
+      /** What is heard with it; null sends no audio track at all. */
+      sound: ShareSound;
       /** The window to capture natively; null captures the whole screen. */
       hwnd: number | null;
       displayId?: string | null;
-      /** A screen share is silent; a window share carries that app's audio. */
-      withAudio: boolean;
       sourceName: string;
       sourceKind: SourceInfo['kind'];
     }): Promise<void>;
@@ -395,8 +397,8 @@ export interface ZoiaBridge {
     open(): Promise<void>;
   };
   audio: {
-    /** `processId: null` captures the whole system's output instead of one app. */
-    start(slot: ShareSlot, processId: number | null): Promise<void>;
+    /** One application's sound, or 'all': everything the computer plays except Zoia. */
+    start(slot: ShareSlot, sound: number | 'all'): Promise<void>;
     stop(slot: ShareSlot): Promise<void>;
     /** Each chunk is S16LE stereo PCM at 48kHz. Returns an unsubscribe function. */
     onChunk(slot: ShareSlot, cb: (chunk: Uint8Array) => void): () => void;

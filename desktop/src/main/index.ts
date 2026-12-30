@@ -31,6 +31,7 @@ import * as language from './language';
 import * as shortcuts from './shortcuts';
 import * as soundboard from './soundboard';
 import { isShortcutAction } from '../shared/shortcuts';
+import type { ShareSound } from '../shared/share-sound';
 import { isLanguagePreference } from '../shared/i18n';
 import {
   CHAT_MEDIA_MAX_BYTES,
@@ -495,6 +496,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.sourcesInstant, () => sources.instantSources());
   ipcMain.handle(IPC.sourcesLeague, () => sources.findLeagueWindows());
   ipcMain.handle(IPC.sourcesWindows, () => sources.listWindows());
+  ipcMain.handle(IPC.sourcesSoundApps, () => sources.listSoundApps());
   ipcMain.handle(IPC.browserVideoStatus, () => browserVideoStatus());
   ipcMain.handle(IPC.browserVideoFix, (_event, id: unknown, on: unknown) =>
     typeof id === 'string'
@@ -840,7 +842,7 @@ function registerIpc(): void {
     displayId?: string | null;
     framerate: number;
     bitrate: number;
-    withAudio: boolean;
+    sound: ShareSound;
     sourceName?: string;
     sourceKind?: string;
   }): string {
@@ -848,7 +850,7 @@ function registerIpc(): void {
       `vendor=${gpuStatus.gpuVendor} encoder=${gpuStatus.gpuEncoder}`,
       `adapter=${gpuStatus.adapter}`,
       `windowCapture=${gpuStatus.windowCapture} hwnd=${options.hwnd ?? 'screen'} displayId=${options.displayId ?? 'none'}`,
-      `framerate=${options.framerate} bitrate=${options.bitrate} audio=${options.withAudio}`,
+      `framerate=${options.framerate} bitrate=${options.bitrate} sound=${options.sound ?? 'none'}`,
     ].join('\n');
   }
 
@@ -956,9 +958,8 @@ function registerIpc(): void {
       await encoder.start(mainWindow, { ...options, frames: null, gpuVendor: gpuStatus.gpuVendor });
     }
 
-    // Only a window carries audio; a screen share is deliberately silent.
-    if (options.withAudio && options.processId !== null) {
-      audioCapture.startCapture(MAIN_SHARE, mainWindow, options.processId, encoder.writeAudio);
+    if (options.sound !== null) {
+      audioCapture.startCapture(MAIN_SHARE, mainWindow, options.sound, encoder.writeAudio);
     }
   }
 
@@ -1164,7 +1165,7 @@ function registerIpc(): void {
     await api.whipRelease().catch(() => {});
   });
 
-  ipcMain.handle(IPC.audioStart, (_event, slot: ShareSlot, processId: number | null) => {
+  ipcMain.handle(IPC.audioStart, (_event, slot: ShareSlot, sound: number | 'all') => {
     if (!mainWindow) return;
     // Nobody picks a new source mid-broadcast, so refreshing the picker's
     // thumbnail cache from here on buys nothing — and it is not free: each
@@ -1172,7 +1173,7 @@ function registerIpc(): void {
     // WGC "Source is not capturable" for ones it cannot grab) on the same
     // process that relays captured audio to the renderer.
     sources.stopWarming();
-    audioCapture.startCapture(slot, mainWindow, processId);
+    audioCapture.startCapture(slot, mainWindow, sound);
   });
   ipcMain.handle(IPC.audioStop, (_event, slot: ShareSlot) => {
     audioCapture.stopCapture(slot);

@@ -96,14 +96,11 @@ export interface CaptureTrackHandle {
   stop(): Promise<void>;
 }
 
-/**
- * `processId: null` captures the whole system's output — the fallback for a
- * screen source, which has no single owning process.
- */
 export async function createCaptureAudioTrack(
   /** Which of the two screens it belongs to: each has a capture of its own (ADR 0058). */
   slot: ShareSlot,
-  processId: number | null,
+  /** One application's process, or everything the computer plays except Zoia. */
+  sound: number | 'all',
 ): Promise<CaptureTrackHandle> {
   // Pinned to 48kHz deliberately: letting the context pick the device's own
   // rate would insert a resampler between us and WASAPI's native rate, and
@@ -145,7 +142,7 @@ export async function createCaptureAudioTrack(
     node.port.postMessage(owned, [owned]);
   });
 
-  await window.zoia.audio.start(slot, processId);
+  await window.zoia.audio.start(slot, sound);
 
   const [track] = destination.stream.getAudioTracks();
   if (!track) throw new Error('MediaStreamAudioDestinationNode produced no audio track.');

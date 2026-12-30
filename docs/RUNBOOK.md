@@ -512,13 +512,12 @@ This is the app's whole reason for existing, so it is worth being precise:
 | Sharing | Audio |
 |---|---|
 | **A window** | ✅ That application's audio, captured per-process with WASAPI loopback |
-| **A whole screen** | ❌ Silent **on purpose** |
+| **A whole screen** | What was chosen in the picker: nothing (the default), one application, or everything except Zoia |
 | **A camera** | ✅ A microphone you pick, with a level meter before anything publishes |
 
-A screen is silent by design, not by accident. A screen has no owning process, so the only
-audio it could carry is the entire system mix — every notification, every other call, and
-whatever music is playing. That is precisely what this app was built to avoid. Share the
-window instead.
+A screen has no owning process, so its sound is a choice, made above the screens in the picker,
+and it starts as none: everything includes every notification, every other call and whatever
+music is playing ([ADR 0060](adr/0060-sound-with-a-screen.md)).
 
 No virtual audio cable is needed, and installing one will not help. Earlier versions of this
 document described routing audio through VB-Audio Virtual Cable, because a browser cannot do
@@ -529,7 +528,7 @@ per-application capture. The desktop app does it natively —
 
 In order of likelihood:
 
-1. **It is a screen, not a window.** See above.
+1. **It is a screen, and no sound was chosen for it.** See above.
 2. **The application is genuinely silent**, or plays through a device Windows does not route
    through the process. The level meter in the app answers this without a second machine:
    if it does not move, nothing is being captured.

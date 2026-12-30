@@ -498,9 +498,11 @@ export const es: Messages = {
   'room.windowNoAudio':
     'No se pudo identificar el audio de esa ventana, así que se comparte sin sonido.',
   'room.screenNoAudio':
-    'Compartir una pantalla no envía audio. Comparte una ventana para enviar el sonido de esa aplicación.',
-  'room.audioFailed': 'Falló la captura de audio de esta ventana: {error}',
+    'Esta pantalla va sin sonido. Para enviarlo, elígelo encima de las pantallas al compartir.',
+  'room.audioFailed': 'Falló la captura de audio: {error}',
   'room.secondSoundShared': 'Esta pantalla va sin sonido: la otra ya lo envía.',
+  'room.soundWouldRepeat':
+    'Esta pantalla va sin sonido: la otra ya envía el de una aplicación, que se oiría dos veces.',
   'room.secondOnCpu':
     'La tarjeta gráfica no aceptó esta pantalla, así que la codifica el procesador.',
   'room.macNoAudio':
@@ -518,6 +520,12 @@ export const es: Messages = {
   'picker.macScreenPermission':
     'Zoia necesita permiso para grabar la pantalla. Actívalo en Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema, y vuelve a abrir Zoia.',
   'picker.screens': 'Pantallas',
+  'picker.sound': 'Sonido de la pantalla',
+  'picker.soundNone': 'Sin sonido',
+  'picker.soundAll': 'Todo, menos Zoia',
+  'picker.soundApps': 'Una aplicación',
+  'picker.soundAllHint':
+    'También se oyen las notificaciones, las llamadas y las demás aplicaciones.',
   'picker.windows': 'Ventanas',
   'picker.none': 'No hay fuentes que coincidan.',
   'picker.quality': 'Calidad',

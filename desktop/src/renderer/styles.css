@@ -1922,6 +1922,30 @@ button.danger {
   letter-spacing: 0.04em;
 }
 
+.picker-screens-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.picker-screens-header .picker-option {
+  min-width: 0;
+}
+
+.picker-screens-header select {
+  min-width: 0;
+  max-width: 280px;
+  text-overflow: ellipsis;
+}
+
+.picker-sound-hint {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: right;
+}
+
 .picker-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));

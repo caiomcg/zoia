@@ -504,9 +504,12 @@ export const en = {
   'room.noVideoTrack': 'No video track was returned for that source.',
   'room.windowNoAudio':
     'That window’s audio could not be identified, so it is being shared silently.',
-  'room.screenNoAudio': 'Sharing a screen sends no audio. Share a window to send that app’s sound.',
-  'room.audioFailed': 'Audio capture failed for this window: {error}',
+  'room.screenNoAudio':
+    'This screen goes out without sound. To send some, choose it above the screens when you share.',
+  'room.audioFailed': 'Audio capture failed: {error}',
   'room.secondSoundShared': 'This screen goes out without sound: your other one already sends it.',
+  'room.soundWouldRepeat':
+    'This screen goes out without sound: your other one already sends an app’s, which would be heard twice.',
   'room.secondOnCpu':
     'The graphics card did not take this screen, so the processor is encoding it.',
   'room.macNoAudio':
@@ -525,6 +528,11 @@ export const en = {
   'picker.macScreenPermission':
     'Zoia needs permission to record the screen. Turn it on in System Settings › Privacy & Security › Screen & System Audio Recording, then reopen Zoia.',
   'picker.screens': 'Screens',
+  'picker.sound': 'Screen sound',
+  'picker.soundNone': 'No sound',
+  'picker.soundAll': 'Everything except Zoia',
+  'picker.soundApps': 'One app',
+  'picker.soundAllHint': 'Notifications, calls and every other app are heard too.',
   'picker.windows': 'Windows',
   'picker.none': 'No matching sources.',
   'picker.quality': 'Quality',

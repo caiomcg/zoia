@@ -11,6 +11,7 @@
 import { useCallback, useRef, useState, type RefObject } from 'react';
 import { LocalAudioTrack, LocalVideoTrack, Track, type Room } from 'livekit-client';
 import { SECOND_SHARE, type SourceInfo } from '../../shared/ipc';
+import { soundOf, soundsOverlap, type ShareSound } from '../../shared/share-sound';
 import { createCaptureAudioTrack, type CaptureTrackHandle } from '../audio/capture-track';
 import { tNow } from '../i18n';
 import { createNativeVideo } from './native-video';
@@ -21,6 +22,7 @@ import {
   captureDisplay,
   isMac,
   nativeTargetOf,
+  overlapWarning,
   screenVideoOptions,
   type ScreenQuality,
   type SendAudio,
@@ -62,8 +64,8 @@ async function openScreen(
   options: {
     gpu: boolean;
     sendAudio: SendAudio;
-    /** The process whose sound the first screen already sends, if any. */
-    soundTaken: number | null;
+    /** The sound the first screen already sends, if any. */
+    soundTaken: ShareSound;
     onEnded: () => void;
   },
 ): Promise<OpenScreen> {
@@ -140,16 +142,17 @@ async function openScreen(
     // not take down a picture that is already live.
     let audio: OpenScreen['audio'] = null;
     let warning: string | null = null;
-    if (isMac || (source.processId !== null && source.processId === options.soundTaken)) {
-      // A Mac has only the system's sound, which the first screen sends; and
-      // two windows of one browser share a single process, so its sound would
-      // be heard twice by anyone watching both.
+    const sound = soundOf(source);
+    if (isMac) {
+      // A Mac has only the system's sound, which the first screen sends.
       warning = tNow('room.secondSoundShared');
-    } else if (source.kind !== 'window' || source.processId === null) {
+    } else if (sound === null) {
       warning = tNow(source.kind === 'window' ? 'room.windowNoAudio' : 'room.screenNoAudio');
+    } else if (soundsOverlap(sound, options.soundTaken)) {
+      warning = overlapWarning(sound, options.soundTaken);
     } else {
       try {
-        const capture = await createCaptureAudioTrack(SECOND_SHARE, source.processId);
+        const capture = await createCaptureAudioTrack(SECOND_SHARE, sound);
         undo.push(() => capture.stop());
         const audioTrack = new LocalAudioTrack(capture.track, undefined, false);
         audioTrack.source = Track.Source.ScreenShareAudio;
@@ -189,8 +192,8 @@ export function useSecondScreen({
   roomRef: RefObject<Room | null>;
   /** What it shows changed: viewers read its name from the room. Null once it stops. */
   onLabel: (label: SourceLabel | null) => Promise<void>;
-  /** The process whose sound the first screen sends now, if any. */
-  soundTaken: () => number | null;
+  /** The sound the first screen sends now, if any. */
+  soundTaken: () => ShareSound;
   /** Gives the stage back, unless something else this person shares needs it. */
   releaseStage: () => Promise<void>;
 }) {
@@ -361,10 +364,10 @@ export function useSecondScreen({
     }
   }, []);
 
-  /** The process whose sound it sends now, so the first screen does not send it too. */
-  const audioProcess = useCallback(() => {
+  /** The sound it sends now, so the first screen does not send it too. */
+  const currentSound = useCallback((): ShareSound => {
     const open = openRef.current;
-    return open?.audio ? open.source.processId : null;
+    return open?.audio ? soundOf(open.source) : null;
   }, []);
 
   return {
@@ -379,6 +382,6 @@ export function useSecondScreen({
     start,
     stop,
     isActive: useCallback(() => activeRef.current, []),
-    audioProcess,
+    currentSound,
   };
 }
