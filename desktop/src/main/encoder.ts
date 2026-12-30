@@ -37,6 +37,7 @@ import * as api from './api';
 import * as capture from './capture';
 import { bestError as pickError, isWhipHandshakeFailure } from './ffmpeg-log';
 import { BYTES_PER_MS, CHANNELS, SAMPLE_RATE, audioAheadMs, framesDue } from './media-clock';
+import type { ShareSound } from '../shared/share-sound';
 
 export interface EncoderOptions {
   /**
@@ -64,15 +65,11 @@ export interface EncoderOptions {
   maxHeight?: number;
   /** Windows 11's yellow outline around the captured window; off unless asked for. */
   showBorder?: boolean;
-  /** The application whose audio to send; null means send no audio at all. */
-  processId: number | null;
   /**
-   * False for a screen share. Sharing a whole screen used to fall back to
-   * capturing the whole system's output, which sends every notification and
-   * every other app along with it — never what someone means by "share my
-   * screen". Sharing a window still sends that window's audio.
+   * What is heard with it; null sends no audio at all. A window sends its own
+   * application's, a screen only what was chosen for it (ADR 0060).
    */
-  withAudio: boolean;
+  sound: ShareSound;
   /**
    * Set when the native capture is feeding stdin, with what it is sending.
    *
@@ -720,7 +717,7 @@ function buildArgs(options: EncoderOptions): string[] {
 
     // Audio: raw PCM, exactly what WASAPI process loopback produces. It gets
     // its own named pipe because stdin may already be carrying video.
-    ...(options.withAudio
+    ...(options.sound !== null
       ? [
           '-f',
           's16le',
@@ -745,7 +742,7 @@ function buildArgs(options: EncoderOptions): string[] {
     // Explicit stream mapping to ensure proper video/audio association
     '-map',
     '0:v',
-    ...(options.withAudio ? ['-map', '1:a'] : []),
+    ...(options.sound !== null ? ['-map', '1:a'] : []),
 
     ...(passthrough
       ? // Nothing to do but carry the bitstream to the muxer.
@@ -799,7 +796,7 @@ function buildArgs(options: EncoderOptions): string[] {
     // Stereo, explicitly: the WHIP muxer refuses anything else with
     // "Unsupported audio channels 1 by RTC". WASAPI loopback is already stereo,
     // so this only makes the requirement visible rather than incidental.
-    ...(options.withAudio
+    ...(options.sound !== null
       ? [
           '-c:a',
           'libopus',
@@ -1087,7 +1084,7 @@ async function attemptStart(win: BrowserWindow, options: EncoderOptions): Promis
   captureHeight = options.frames?.height ?? 0;
   targetFramerate = options.framerate;
 
-  if (options.withAudio) startAudioPipe();
+  if (options.sound !== null) startAudioPipe();
   const binary = ffmpegPath();
   const args = buildArgs(options);
   // The command first, because an argument this rejects is invisible in the
@@ -1225,7 +1222,7 @@ async function attemptStart(win: BrowserWindow, options: EncoderOptions): Promis
   });
 
   startWatchdog(win);
-  if (options.withAudio) startKeepAlive();
+  if (options.sound !== null) startKeepAlive();
   if (!isPassthrough && options.frames) startVideoPacer(options.framerate);
 
   return new Promise<void>((resolve, reject) => {

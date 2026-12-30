@@ -27,8 +27,8 @@ notifications, your music and your other calls stay out of the stream.
 - **Share a window, a screen, or a camera** — or a camera beside your screen. Anyone in a
   channel can share at the same time as everyone else, and each viewer chooses which
   broadcasts to watch.
-- **Send that application's audio, and only that** (Windows). Sharing a whole screen is
-  silent on purpose — the only audio a screen has is everything at once.
+- **Send that application's audio, and only that** (Windows). With a whole screen you choose:
+  no sound, one application's, or everything except Zoia.
 - **Switch what you share** without stopping, so the picture never drops for viewers.
 - **Preview a camera first**, with device pickers and a level meter, before anything is
   published.

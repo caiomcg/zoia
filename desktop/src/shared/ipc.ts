@@ -3,6 +3,8 @@
  * Kept in one file so the two sides cannot silently drift apart.
  */
 
+import type { ShareSound } from './share-sound';
+
 export interface PairingStatus {
   paired: boolean;
   deviceName: string | null;
@@ -788,6 +790,8 @@ export interface SourceInfo {
   hwnd: number | null;
   /** For a screen: Electron's display id, which the GPU path turns into a monitor. */
   displayId?: string | null;
+  /** For a screen: the sound chosen to go with it (ADR 0060). A window sends its own. */
+  sound?: ShareSound;
 }
 
 export const IPC = {
@@ -863,6 +867,7 @@ export const IPC = {
   sourcesTitle: 'zoia:sources:title',
   sourcesLeague: 'zoia:sources:league',
   sourcesWindows: 'zoia:sources:windows',
+  sourcesSoundApps: 'zoia:sources:sound-apps',
   browserVideoStatus: 'zoia:browser-video:status',
   browserVideoFix: 'zoia:browser-video:fix',
   languageGet: 'zoia:language:get',

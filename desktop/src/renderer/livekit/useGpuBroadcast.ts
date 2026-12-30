@@ -18,6 +18,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { EncoderStatus, QualityPreset, SourceInfo } from '../../shared/ipc';
 import { isLeagueClient, isLeagueSource } from '../../shared/league';
+import { soundOf } from '../../shared/share-sound';
 import { captureBorderEnabled } from '../capture-border';
 
 export type GpuBroadcastState = 'idle' | 'starting' | 'live';
@@ -129,14 +130,9 @@ export function useGpuBroadcast(
           maxWidth: preset.width,
           maxHeight: preset.height,
           showBorder: captureBorderEnabled(),
-          // Audio and video both follow the chosen application. Sharing a
-          // whole screen sends no audio: the alternative is capturing the
-          // whole system, which means every notification and every other app
-          // going out too.
-          processId: isWindow && source ? source.processId : null,
+          sound: source ? soundOf(source) : null,
           hwnd: isWindow && source ? source.hwnd : null,
           displayId: !isWindow && source ? (source.displayId ?? null) : null,
-          withAudio: isWindow,
           sourceName: source?.name ?? 'Screen',
           sourceKind: source?.kind ?? 'screen',
         });

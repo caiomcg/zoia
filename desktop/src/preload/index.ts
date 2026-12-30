@@ -120,6 +120,7 @@ const bridge: ZoiaBridge = {
     title: (hwnd) => ipcRenderer.invoke(IPC.sourcesTitle, hwnd),
     league: () => ipcRenderer.invoke(IPC.sourcesLeague),
     windows: () => ipcRenderer.invoke(IPC.sourcesWindows),
+    soundApps: () => ipcRenderer.invoke(IPC.sourcesSoundApps),
   },
   browserVideo: {
     status: () => ipcRenderer.invoke(IPC.browserVideoStatus),
@@ -251,7 +252,7 @@ const bridge: ZoiaBridge = {
     open: () => ipcRenderer.invoke(IPC.devToolsOpen),
   },
   audio: {
-    start: (slot, processId) => ipcRenderer.invoke(IPC.audioStart, slot, processId),
+    start: (slot, sound) => ipcRenderer.invoke(IPC.audioStart, slot, sound),
     stop: (slot) => ipcRenderer.invoke(IPC.audioStop, slot),
     onChunk: (slot, cb) => {
       const listener = (_e: Electron.IpcRendererEvent, from: ShareSlot, chunk: Uint8Array) => {

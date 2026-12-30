@@ -73,6 +73,7 @@ import {
   type SourceInfo,
 } from '../shared/ipc';
 import { isLeagueSource } from '../shared/league';
+import { soundOf, type ScreenSound } from '../shared/share-sound';
 import { useBroadcastPreview } from './livekit/broadcast-preview';
 import { useT } from './i18n';
 import type { MessageKey } from '../shared/i18n';
@@ -221,6 +222,9 @@ export default function App({ preview = false }: { preview?: boolean }) {
   // GPU or CPU as chosen in the picker, for each screen, until the app closes.
   // Settings says what a screen starts as, so changing it there starts over.
   const [encodeOn, setEncodeOn] = useState<Partial<Record<ShareSlot, boolean>>>({});
+  // The sound chosen for a whole screen, for each, until the app closes: not
+  // stored, so nobody sends everything they hear by a choice made weeks ago.
+  const [screenSound, setScreenSound] = useState<Partial<Record<ShareSlot, ScreenSound>>>({});
 
   const handleHardwareChange = (enabled: boolean) => {
     setHardware(enabled);
@@ -1114,7 +1118,7 @@ export default function App({ preview = false }: { preview?: boolean }) {
     }
 
     setStageError(null);
-    room.setGpuScreen(true, target.kind === 'window' ? target.processId : null);
+    room.setGpuScreen(true, soundOf(target));
     const ok = await gpuCast.start(preset, target);
     if (!ok) {
       console.warn('[gpu] GPU broadcast failed, falling back to window broadcast');
@@ -1782,6 +1786,15 @@ export default function App({ preview = false }: { preview?: boolean }) {
                   gpu: encodeOn[pickerSlot] ?? hardware,
                   onChange: (on) => setEncodeOn((current) => ({ ...current, [pickerSlot]: on })),
                   gpuTaken: pickerSlot === SECOND_SHARE && !encodesNatively,
+                }
+              : undefined
+          }
+          sound={
+            window.zoia.app.platform === 'win32'
+              ? {
+                  value: screenSound[pickerSlot] ?? null,
+                  onChange: (next) =>
+                    setScreenSound((current) => ({ ...current, [pickerSlot]: next })),
                 }
               : undefined
           }

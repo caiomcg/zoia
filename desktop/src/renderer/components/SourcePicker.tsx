@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { QUALITY_PRESETS, type SourceInfo } from '../../shared/ipc';
 import { findLeagueSources, isLeagueClient, isLeagueGame } from '../../shared/league';
+import { currentSound, type ScreenSound, type SoundApp } from '../../shared/share-sound';
 import type { BrowserVideoStatus } from '../../shared/browser-video';
 import { useT } from '../i18n';
 import { useConfirm } from './ConfirmDialog';
@@ -19,6 +20,7 @@ export default function SourcePicker({
   onPresetChange,
   second = false,
   encoder,
+  sound,
   closing = false,
 }: {
   onPick: (source: SourceInfo) => void;
@@ -34,11 +36,20 @@ export default function SourcePicker({
     /** The other screen has the one GPU encoder there is, so this uses the CPU. */
     gpuTaken: boolean;
   };
+  /**
+   * What is heard with a whole screen (ADR 0060); a window always sends its own
+   * application's. Absent on a Mac, where every share carries the system's.
+   */
+  sound?: {
+    value: ScreenSound;
+    onChange: (sound: ScreenSound) => void;
+  };
   /** Fading out: it stays on screen for that, and ignores clicks. */
   closing?: boolean;
 }) {
   const t = useT();
   const [sources, setSources] = useState<SourceInfo[] | null>(null);
+  const [soundApps, setSoundApps] = useState<SoundApp[]>([]);
   const [query, setQuery] = useState('');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -85,6 +96,10 @@ export default function SourcePicker({
     const load = () => {
       // Returns the warm cache immediately; refreshes behind it when stale.
       void window.zoia.sources.list().catch(() => {});
+      void window.zoia.sources
+        .soundApps()
+        .then((apps) => !cancelled && setSoundApps(apps))
+        .catch(() => {});
       return window.zoia.sources
         .instant()
         .then((list) => {
@@ -131,6 +146,13 @@ export default function SourcePicker({
 
   const screens = filtered.filter((s) => s.kind === 'screen');
   const windows = filtered.filter((s) => s.kind === 'window');
+
+  const heard = currentSound(sound?.value ?? null, soundApps);
+  const pickScreen = (screen: SourceInfo) =>
+    onPick({
+      ...screen,
+      sound: heard === null || heard === 'all' ? heard : heard.processId,
+    });
 
   return (
     <div className={`picker-backdrop${closing ? ' closing' : ''}`} onClick={onCancel}>
@@ -191,10 +213,18 @@ export default function SourcePicker({
 
             {screens.length > 0 && (
               <section>
-                <h3>{t('picker.screens')}</h3>
+                <div className="picker-screens-header">
+                  <h3>{t('picker.screens')}</h3>
+                  {sound && (
+                    <SoundChoice value={heard} apps={soundApps} onChange={sound.onChange} />
+                  )}
+                </div>
+                {sound && heard === 'all' && (
+                  <p className="picker-sound-hint">{t('picker.soundAllHint')}</p>
+                )}
                 <div className="picker-grid">
                   {screens.map((s) => (
-                    <SourceTile key={s.id} source={s} onClick={() => onPick(s)} />
+                    <SourceTile key={s.id} source={s} onClick={() => pickScreen(s)} />
                   ))}
                 </div>
               </section>
@@ -383,6 +413,49 @@ function BrowserVideoNotice() {
       {message && <p className="error">{message}</p>}
       {dialog}
     </div>
+  );
+}
+
+/** Longer titles are cut: the list opens as wide as its longest line. */
+const MAX_TITLE = 48;
+
+/** What is heard with a whole screen: nothing, everything but Zoia, or one application. */
+function SoundChoice({
+  value,
+  apps,
+  onChange,
+}: {
+  value: ScreenSound;
+  apps: SoundApp[];
+  onChange: (sound: ScreenSound) => void;
+}) {
+  const t = useT();
+  const pick = (chosen: string) => {
+    if (chosen === 'none') onChange(null);
+    else if (chosen === 'all') onChange('all');
+    else onChange(apps.find((a) => String(a.processId) === chosen) ?? null);
+  };
+  return (
+    <label className="picker-option">
+      <span>{t('picker.sound')}</span>
+      <select
+        value={value === null ? 'none' : value === 'all' ? 'all' : String(value.processId)}
+        onChange={(e) => pick(e.target.value)}
+      >
+        <option value="none">{t('picker.soundNone')}</option>
+        <option value="all">{t('picker.soundAll')}</option>
+        {apps.length > 0 && (
+          <optgroup label={t('picker.soundApps')}>
+            {apps.map((app) => (
+              <option key={app.processId} value={String(app.processId)}>
+                {app.name} –{' '}
+                {app.title.length > MAX_TITLE ? `${app.title.slice(0, MAX_TITLE)}…` : app.title}
+              </option>
+            ))}
+          </optgroup>
+        )}
+      </select>
+    </label>
   );
 }
 

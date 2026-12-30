@@ -5,6 +5,8 @@
 
 import { AudioPresets, ScreenSharePresets, Track, type TrackPublishOptions } from 'livekit-client';
 import type { SourceInfo } from '../../shared/ipc';
+import type { ShareSound } from '../../shared/share-sound';
+import { tNow } from '../i18n';
 
 /**
  * macOS shares differently: audio from ScreenCaptureKit's loopback and a
@@ -128,6 +130,18 @@ export function screenVideoOptions(
     screenShareEncoding: encoding,
     videoCodec: native ? 'h264' : (quality.codec as 'h264' | 'vp8' | 'vp9' | 'av1'),
   };
+}
+
+/**
+ * Why a screen goes out silent beside one whose sound overlaps its own. Two
+ * windows of one browser are one process and one sound, so the other already
+ * sends all of it; everything beside one application is more than the other
+ * sends, but would repeat that part.
+ */
+export function overlapWarning(sound: ShareSound, taken: ShareSound): string {
+  return tNow(
+    sound === 'all' && taken !== 'all' ? 'room.soundWouldRepeat' : 'room.secondSoundShared',
+  );
 }
 
 /**

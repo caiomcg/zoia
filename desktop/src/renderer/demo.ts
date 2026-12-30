@@ -143,6 +143,7 @@ export function installDemo() {
       title: async () => null,
       league: async () => ({ game: null, client: null }),
       windows: async () => [],
+      soundApps: async () => [],
     },
     browserVideo: {
       status: async () => [],

@@ -29,6 +29,7 @@ import {
   type TokenResult,
 } from '../../shared/ipc';
 import { isLeagueClient, isLeagueGame, isLeagueSource } from '../../shared/league';
+import { soundOf, soundsOverlap, type ShareSound } from '../../shared/share-sound';
 import {
   audioStatsLogger,
   createCaptureAudioTrack,
@@ -47,6 +48,7 @@ import {
   captureDisplay,
   isMac,
   nativeTargetOf,
+  overlapWarning,
   screenVideoOptions,
   type SendAudio,
 } from './screen-publish';
@@ -668,9 +670,9 @@ export function useRoom() {
   const gpuScreenRef = useRef(false);
   const screenActive = useCallback(() => screenActiveRef.current || gpuScreenRef.current, []);
   // Whose sound the hardware path sends, which this hook does not see either.
-  const gpuScreenProcessRef = useRef<number | null>(null);
-  // The process whose sound the first screen sends, on this hook's own path.
-  const mainProcessRef = useRef<number | null>(null);
+  const gpuScreenSoundRef = useRef<ShareSound>(null);
+  // The sound the first screen sends, on this hook's own path.
+  const mainSoundRef = useRef<ShareSound>(null);
   const [nativeLive, setNativeLive] = useState(false);
   // What the first screen shows, as viewers are told it: a title that moves
   // on or a window it was handed over to included.
@@ -712,7 +714,7 @@ export function useRoom() {
       [writeRoomLabels],
     ),
     soundTaken: useCallback(
-      () => mainProcessRef.current ?? (gpuScreenRef.current ? gpuScreenProcessRef.current : null),
+      () => mainSoundRef.current ?? (gpuScreenRef.current ? gpuScreenSoundRef.current : null),
       [],
     ),
     releaseStage: useCallback(async () => {
@@ -720,7 +722,7 @@ export function useRoom() {
       if (!gpuScreenRef.current) await releaseStage();
     }, [releaseStage]),
   });
-  const { start: startSecondScreen, audioProcess: secondAudioProcess } = second;
+  const { start: startSecondScreen, currentSound: secondSound } = second;
   secondActiveRef.current = second.isActive;
   stopSecondRef.current = second.stop;
 
@@ -1223,7 +1225,7 @@ export function useRoom() {
       else audio.track.mediaStreamTrack.stop();
       localAudioRef.current = null;
     }
-    mainProcessRef.current = null;
+    mainSoundRef.current = null;
     setSendingAudio(false);
     if (statsTimerRef.current) {
       clearInterval(statsTimerRef.current);
@@ -1655,9 +1657,7 @@ export function useRoom() {
         // inside the same try block as the video path above: a window whose
         // audio session WASAPI can't resolve (a rare edge case) should not
         // take down the video that is already live and working.
-        // Screens are shared silently here too, for the same reason: the only
-        // audio available for a whole screen is the whole system's.
-        // On macOS a window's audio cannot be isolated, so screens and windows
+        // A screen sends the sound chosen for it, if any (ADR 0060). On macOS a window's audio cannot be isolated, so screens and windows
         // alike carry the system's, minus Zoia's own.
         const systemAudio = pendingSystemAudio;
         pendingSystemAudio = null;
@@ -1665,23 +1665,23 @@ export function useRoom() {
           setAudioWarning(tNow('room.macNoAudio'));
           return true;
         }
-        if (!isMac && (source.kind !== 'window' || source.processId === null)) {
+        const sound = isMac ? null : soundOf(source);
+        if (!isMac && sound === null) {
           setAudioWarning(
             source.kind === 'window' ? tNow('room.windowNoAudio') : tNow('room.screenNoAudio'),
           );
           return true;
         }
-        if (!isMac && source.processId === secondAudioProcess()) {
-          // Two windows of one browser are one process, and one sound: the
-          // second screen sends it already.
-          setAudioWarning(tNow('room.secondSoundShared'));
+        if (soundsOverlap(sound, secondSound())) {
+          setAudioWarning(overlapWarning(sound, secondSound()));
           return true;
         }
 
         try {
-          const capture = systemAudio
-            ? await wrapAudioTrack(systemAudio)
-            : await createCaptureAudioTrack(MAIN_SHARE, source.processId);
+          const capture =
+            sound === null
+              ? await wrapAudioTrack(systemAudio!)
+              : await createCaptureAudioTrack(MAIN_SHARE, sound);
           const audioTrack = new LocalAudioTrack(capture.track, undefined, false);
           audioTrack.source = Track.Source.ScreenShareAudio;
 
@@ -1693,7 +1693,7 @@ export function useRoom() {
           capture.setSendGain(sendAudioRef.current.volume);
           if (sendAudioRef.current.muted) await audioTrack.mute();
           localAudioRef.current = { track: audioTrack, capture };
-          mainProcessRef.current = systemAudio ? null : source.processId;
+          mainSoundRef.current = sound;
           setSendingAudio(true);
           const logAudio = audioStatsLogger();
           capture.onStats((stats) => {
@@ -1729,7 +1729,7 @@ export function useRoom() {
         return false;
       }
     },
-    [stopBroadcast, stopPublishing, releaseStage, writeRoomLabels, secondAudioProcess],
+    [stopBroadcast, stopPublishing, releaseStage, writeRoomLabels, secondSound],
   );
 
   // Keep this in a ref so the ended-track listener can restart through the
@@ -1861,10 +1861,10 @@ export function useRoom() {
     stopBroadcast,
     releaseStage,
     /** The hardware path's screen, which runs outside this hook; see screenActive. */
-    setGpuScreen: useCallback((active: boolean, processId?: number | null) => {
+    setGpuScreen: useCallback((active: boolean, sound?: ShareSound) => {
       gpuScreenRef.current = active;
-      if (!active) gpuScreenProcessRef.current = null;
-      else if (processId !== undefined) gpuScreenProcessRef.current = processId;
+      if (!active) gpuScreenSoundRef.current = null;
+      else if (sound !== undefined) gpuScreenSoundRef.current = sound;
     }, []),
     /** The first screen is encoded by NVENC or AMF, on this hook's own path. */
     nativeLive,

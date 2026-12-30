@@ -39,7 +39,9 @@ import type * as WindowManagerModule from 'node-window-manager';
 import { optionalModule } from './optional-module';
 import { isParkedWindow, isShareableWindow, type Bounds } from './window-filter';
 import { perAppAudioSupported } from './audio';
+import { soundApps } from './sound-apps';
 import type { SourceInfo } from '../shared/ipc';
+import type { SoundApp } from '../shared/share-sound';
 import { isLeagueClient, isLeagueGame, isLeagueSource } from '../shared/league';
 
 export type { SourceInfo };
@@ -436,6 +438,35 @@ export function listWindows(): SourceInfo[] {
       return [];
     }
   });
+}
+
+/**
+ * The applications whose sound can go with a shared screen (sound-apps.ts).
+ * Empty without the addon, which is what knows a window's process.
+ */
+export function listSoundApps(): SoundApp[] {
+  if (!perAppAudioSupported) return [];
+  try {
+    const open = (nativeWindows() ?? []).flatMap((win) => {
+      try {
+        if (!win.isVisible()) return [];
+        return [
+          {
+            processId: win.processId,
+            path: win.path || '',
+            title: win.getTitle() || '',
+            bounds: safeBounds(win),
+          },
+        ];
+      } catch {
+        // Closed meanwhile.
+        return [];
+      }
+    });
+    return soundApps(open, process.pid);
+  } catch {
+    return [];
+  }
 }
 
 /**
