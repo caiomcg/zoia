@@ -512,6 +512,8 @@ export const en = {
     'This screen goes out without sound: your other one already sends an app’s, which would be heard twice.',
   'room.secondOnCpu':
     'The graphics card did not take this screen, so the processor is encoding it.',
+  'room.browserNoAudio':
+    'No audio was shared. Choose a tab (or the screen, where the browser allows) and tick “Share audio” to send sound.',
   'room.macNoAudio':
     'On macOS the system audio could not be captured, so this is being shared silently.',
   'room.macSystemAudio':
@@ -535,6 +537,8 @@ export const en = {
   'picker.soundAllHint': 'Notifications, calls and every other app are heard too.',
   'picker.windows': 'Windows',
   'picker.none': 'No matching sources.',
+  'picker.cannotShare':
+    'This device can’t share a screen: browsers on phones and tablets don’t allow it. Use a computer to broadcast; you can still watch.',
   'picker.quality': 'Quality',
   'picker.titleSecond': 'Share another screen',
   'picker.encoder': 'Encode with',

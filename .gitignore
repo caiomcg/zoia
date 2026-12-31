@@ -28,6 +28,8 @@ desktop/*.tsbuildinfo
 desktop/*.log
 desktop/pid.txt
 desktop/release/
+web/node_modules/
+web/dist/
 .tools/
 android/.gradle/
 android/.kotlin/

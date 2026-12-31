@@ -7,12 +7,13 @@ import { AudioPresets, ScreenSharePresets, Track, type TrackPublishOptions } fro
 import type { SourceInfo } from '../../shared/ipc';
 import type { ShareSound } from '../../shared/share-sound';
 import { tNow } from '../i18n';
+import { captureProfile } from './capture-profile';
 
-/**
- * macOS shares differently: audio from ScreenCaptureKit's loopback and a
- * single, hardware-encoded video layer.
- */
-export const isMac = window.zoia.app.platform === 'darwin';
+/** How this host captures a screen, decided once (see capture-profile.ts). */
+export const hostCapture = captureProfile(window.zoia.app);
+
+/** macOS: audio from ScreenCaptureKit's loopback, and a single video layer. */
+export const isMac = hostCapture.name === 'mac';
 
 export interface ScreenQuality {
   width: number;
@@ -48,7 +49,7 @@ let capturing: Promise<unknown> = Promise.resolve();
 export function captureDisplay(
   source: SourceInfo,
   quality: ScreenQuality,
-  { systemAudio = false } = {},
+  { audio = null }: { audio?: MediaTrackConstraints | null } = {},
 ): Promise<MediaStream> {
   const capture = async () => {
     await window.zoia.sources.select({
@@ -65,22 +66,15 @@ export function captureDisplay(
         height: { ideal: quality.height },
         frameRate: { ideal: quality.maxFramerate },
       },
-      // macOS has no per-application capture to lean on, so audio comes
-      // with the display stream: ScreenCaptureKit's system loopback,
-      // requested by the main-process handler. Measured on macOS 26:
-      // without these it arrives mono, with echo cancellation, noise
+      // Where audio rides on the display stream, the profile says what to ask
+      // for. macOS has no per-application capture to lean on, so it comes as
+      // ScreenCaptureKit's system loopback. Measured on macOS 26: without
+      // these constraints it arrives mono, with echo cancellation, noise
       // suppression and AGC all on — wrong for music or a game — and it
-      // includes Zoia's own playback, so viewers would hear each other
-      // come back. restrictOwnAudio removes that (peak 0.80 -> 0.00).
-      ...(systemAudio && {
-        audio: {
-          channelCount: 2,
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-          restrictOwnAudio: true,
-        } as MediaTrackConstraints,
-      }),
+      // includes Zoia's own playback (restrictOwnAudio removes that, peak
+      // 0.80 -> 0.00). A browser has no loopback: it offers the tab's or the
+      // system's sound in its own picker, if "share audio" is ticked.
+      ...(audio && { audio }),
     });
   };
   const next = capturing.then(capture, capture);
@@ -95,7 +89,7 @@ export function captureDisplay(
 export function nativeTargetOf(
   source: SourceInfo,
 ): { hwnd: number } | { displayId: string } | null {
-  if (isMac) return null;
+  if (!hostCapture.gpuVideo) return null;
   if (source.kind === 'window') return source.hwnd !== null ? { hwnd: source.hwnd } : null;
   return source.displayId ? { displayId: source.displayId } : null;
 }
@@ -119,7 +113,7 @@ export function screenVideoOptions(
   // Viewers lose the 360p layer and always get the full one.
   // One layer for native video: its frames are NVENC's, and a second
   // layer would be the placeholder's.
-  const simulcast = !isMac && !native;
+  const simulcast = hostCapture.simulcast && !native;
   return {
     source,
     simulcast,

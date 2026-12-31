@@ -46,7 +46,7 @@ import {
   DEFAULT_SEND_AUDIO,
   SCREEN_AUDIO_OPTIONS,
   captureDisplay,
-  isMac,
+  hostCapture,
   nativeTargetOf,
   overlapWarning,
   screenVideoOptions,
@@ -1512,7 +1512,9 @@ export function useRoom() {
           mediaTrack = native.track;
         } else {
           setSharingKind('screen');
-          const stream = await captureDisplay(source, quality, { systemAudio: isMac });
+          const stream = await captureDisplay(source, quality, {
+            audio: hostCapture.displayAudio,
+          });
           pendingSystemAudio = stream.getAudioTracks()[0] ?? null;
           const [displayTrack] = stream.getVideoTracks();
           if (!displayTrack) throw new Error(tNow('room.noVideoTrack'));
@@ -1661,17 +1663,12 @@ export function useRoom() {
         // alike carry the system's, minus Zoia's own.
         const systemAudio = pendingSystemAudio;
         pendingSystemAudio = null;
-        if (isMac && !systemAudio) {
-          setAudioWarning(tNow('room.macNoAudio'));
+        const plan = hostCapture.audioPlan(source, systemAudio !== null);
+        if (plan.use === 'none') {
+          setAudioWarning(tNow(plan.warning));
           return true;
         }
-        const sound = isMac ? null : soundOf(source);
-        if (!isMac && sound === null) {
-          setAudioWarning(
-            source.kind === 'window' ? tNow('room.windowNoAudio') : tNow('room.screenNoAudio'),
-          );
-          return true;
-        }
+        const sound = plan.use === 'process-capture' ? soundOf(source) : null;
         if (soundsOverlap(sound, secondSound())) {
           setAudioWarning(overlapWarning(sound, secondSound()));
           return true;
@@ -1703,7 +1700,8 @@ export function useRoom() {
           });
           // Said every time, because it is the surprising part: a notification
           // or another app's sound goes out too.
-          if (systemAudio) setAudioWarning(tNow('room.macSystemAudio'));
+          if (systemAudio && hostCapture.name === 'mac')
+            setAudioWarning(tNow('room.macSystemAudio'));
         } catch (audioErr) {
           systemAudio?.stop();
           setAudioWarning(

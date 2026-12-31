@@ -52,11 +52,17 @@ echo "==> deploying to ${HOST}:${DEST}"
 #                 ~400MB of built exes and a vendored ffmpeg once anyone has
 #                 made a build. rsync reads the working tree, not git, so
 #                 .gitignore does not protect any of it.
+#                 The one exception is desktop/src, which the web client is
+#                 built from (ADR 0061): it is the renderer's source, holds no
+#                 credential, and the include comes before the exclude.
 #   caddy/sites   sites that exist on that server only, such as the route
 #                 to the homolog VM. --delete would remove them.
 rsync -az --delete $DRY_RUN \
   --exclude '.git' \
-  --exclude 'desktop' \
+  --include 'desktop/' \
+  --include 'desktop/src/***' \
+  --exclude 'desktop/*' \
+  --exclude 'web/dist' \
   --exclude 'node_modules' \
   --exclude '.env' \
   --exclude 'server/data' \

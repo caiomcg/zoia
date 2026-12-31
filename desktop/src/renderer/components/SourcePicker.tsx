@@ -53,6 +53,11 @@ export default function SourcePicker({
   const [query, setQuery] = useState('');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  // The web client on a phone or tablet: the browser has no getDisplayMedia, so
+  // there is nothing to list. Absent in the desktop app (browserCapture is unset).
+  const cannotShare =
+    window.zoia.app.browserCapture === true &&
+    typeof navigator.mediaDevices?.getDisplayMedia !== 'function';
 
   const handleRefresh = async () => {
     if (isRefreshing) return;
@@ -179,10 +184,11 @@ export default function SourcePicker({
           </div>
         </header>
 
+        {cannotShare && <p className="muted">{t('picker.cannotShare')}</p>}
         {loadError && <p className="error">{loadError}</p>}
-        {!sources && !loadError && <p className="muted">{t('picker.loading')}</p>}
+        {!cannotShare && !sources && !loadError && <p className="muted">{t('picker.loading')}</p>}
 
-        {sources && (
+        {sources && !cannotShare && (
           <div className="picker-body">
             {hasLeague && (
               <section className="picker-league-section">

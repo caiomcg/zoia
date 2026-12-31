@@ -2,14 +2,15 @@ import js from '@eslint/js';
 import globals from 'globals';
 
 export default [
-  // desktop/ has its own config; android/ has no JavaScript, only what Gradle
-  // generates into its build output.
+  // desktop/ and web/ have their own configs; android/ has no JavaScript, only
+  // what Gradle generates into its build output.
   {
     ignores: [
       'node_modules/',
       'coverage/',
       'server/public/vendor/',
       'desktop/',
+      'web/',
       'android/',
       '.claude/',
     ],

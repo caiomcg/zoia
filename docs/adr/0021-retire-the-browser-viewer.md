@@ -3,6 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-09-27
 - **Supersedes:** [ADR 0014](0014-browser-viewer.md)
+- **Superseded by:** [ADR 0061](0061-web-client.md)
 
 ## Context
 

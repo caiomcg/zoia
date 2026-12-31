@@ -1,3 +1,15 @@
+# The web client (ADR 0061, 0062), built in a clean stage from its lockfile with
+# no install scripts. Only desktop/src comes in beside it: the web client
+# bundles the shared renderer from there, and needs none of the desktop's
+# dependencies.
+FROM node:25-alpine AS web
+WORKDIR /build
+COPY web/package.json web/package-lock.json ./web/
+RUN cd web && npm ci --ignore-scripts
+COPY desktop/src ./desktop/src
+COPY web ./web
+RUN cd web && npm run build
+
 FROM node:25-alpine
 
 WORKDIR /app
@@ -12,6 +24,7 @@ RUN npm ci --omit=dev --ignore-scripts
 
 COPY server ./server
 COPY scripts ./scripts
+COPY --from=web /build/web/dist ./server/web
 
 
 # The key store is bind-mounted at runtime; create it so the unprivileged user

@@ -60,6 +60,9 @@ export function loadConfig(env = process.env) {
       // Server-side API endpoint, used only to create the room.
       apiUrl: env.LIVEKIT_API_URL ?? 'http://127.0.0.1:7880',
     },
+    // The web client's build (ADR 0061): index.html and its assets.
+    // Absent in a checkout that has not built it, and /app/ is then not served.
+    web: { dir: env.WEB_DIR ?? 'server/web' },
     // Accounts and their devices, in one SQLite file; see ADR 0032.
     ...storePaths(env),
     // See ADR 0031. Machines one person may have signed in at once, how long
