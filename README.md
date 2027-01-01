@@ -13,13 +13,12 @@
 
 ---
 
-Zoia is a place for your group to talk, chat and share screens, on a server you run. There are
-no third-party accounts, no meeting links, and no company in the middle.
+Most groups of friends live on Discord. It works well, but you are a guest there. Somebody else
+decides what it costs, what changes next month and what happens to ten years of your messages.
 
-It is a desktop app for one reason: **it sends the audio of a single application**. On Windows,
-Zoia captures one chosen process with WASAPI loopback, so your friends hear the game, and your
-notifications, your music and your other calls stay out of the stream. A web page cannot do
-that: it gets the tab it is in, or your whole desktop mix. Everything else grew around it.
+Zoia is the same kind of place, except it's yours. You put it on a small Linux server, send your
+friends the app, and that's where the group lives now. You decide who gets in. The messages and
+photos sit on your machine. It's free, and there is no premium plan waiting around the corner.
 
 ## What it does
 
