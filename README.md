@@ -29,7 +29,7 @@ photos sit on your machine. It's free, and there is no premium plan waiting arou
   chooses what to watch.
 - **That application's audio, and only that** (Windows). With a whole screen you choose: no
   sound, one application's, or everything except Zoia.
-- **Encoding on the graphics card** (Windows, beta), which leaves the processor to the game.
+- **Encoding on the graphics card** (Windows), which leaves the processor to the game.
 - **Switch what you share** without stopping, so the picture never drops for viewers.
 - **Blur or replace what is behind you** on camera, and check it in a preview before anyone
   sees it.
@@ -140,7 +140,7 @@ Chromium, which the app is built on, has **no hardware video encoder on Windows*
 not assumed; see [ADR 0009](docs/adr/0009-hardware-encoding.md)). Left alone, a 4K share taxes
 the CPU while the GPU sits idle. So Zoia captures and encodes on the graphics card itself.
 
-It is on by default, and marked **Beta** in Settings → Broadcast, where you can turn it off.
+It is on by default, and you can turn it off in Settings → Broadcast.
 The share picker also lets you choose the graphics card or the processor for each screen. A
 machine with no hardware encoder uses the CPU.
 
@@ -216,8 +216,6 @@ Stated plainly, because finding these out later is worse:
   On macOS, sharing sends the whole system's audio instead (except Zoia's own), and there is
   no GPU/WHIP path or OTA update there. Linux is not supported. There is no browser client, for
   watching or for sharing.
-- **Hardware encoding is newer than the rest**, and still marked Beta. See
-  [above](#hardware-encoding-whip).
 - **A handful of friends, not a platform.** Every viewer of every stream costs the server upload
   bandwidth, and a second screen costs as much as the first. Channels start at a limit of ten.
 - **Two windows of one program share one sound** on Windows, so the second goes out silent, and
