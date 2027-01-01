@@ -2,7 +2,7 @@
 
 <img src="server/public/logo.png" alt="Zoia" width="360" />
 
-**Your friends hear the game. Not your notifications.**
+**Your friends. Your server. Your rules.**
 
 [![CI](https://github.com/caiomcg/zoia/actions/workflows/ci.yml/badge.svg)](https://github.com/caiomcg/zoia/actions/workflows/ci.yml)
 [![coverage](https://img.shields.io/badge/coverage-95%25-brightgreen)](scripts/coverage-check.js)
