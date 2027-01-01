@@ -2,7 +2,7 @@
 
 <img src="server/public/logo.png" alt="Zoia" width="360" />
 
-**Share a screen, a window or a camera with a few friends — and the sound of just that app.**
+**Your friends hear the game. Not your notifications.**
 
 [![CI](https://github.com/caiomcg/zoia/actions/workflows/ci.yml/badge.svg)](https://github.com/caiomcg/zoia/actions/workflows/ci.yml)
 [![coverage](https://img.shields.io/badge/coverage-95%25-brightgreen)](scripts/coverage-check.js)
@@ -13,41 +13,49 @@
 
 ---
 
-Zoia is a small, self-hosted alternative to screen sharing on a chat platform. You run the
-server; nobody else is in the path. There are no third-party accounts, no meeting links, and
-no company deciding what your stream is worth.
+Zoia is a place for your group to talk, chat and share screens, on a server you run. There are
+no third-party accounts, no meeting links, and no company in the middle.
 
-It exists because of one thing browsers cannot do: **send the audio of a single
-application**. A web page gets the tab it is in, or your whole desktop mix — never "this
-game, and nothing else". Zoia captures a chosen process with WASAPI loopback, so your
-notifications, your music and your other calls stay out of the stream.
+It is a desktop app for one reason: **it sends the audio of a single application**. On Windows,
+Zoia captures one chosen process with WASAPI loopback, so your friends hear the game, and your
+notifications, your music and your other calls stay out of the stream. A web page cannot do
+that: it gets the tab it is in, or your whole desktop mix. Everything else grew around it.
 
 ## What it does
 
-- **Share a window, a screen, or a camera** — or a camera beside your screen. Anyone in a
-  channel can share at the same time as everyone else, and each viewer chooses which
-  broadcasts to watch.
-- **Send that application's audio, and only that** (Windows). With a whole screen you choose:
-  no sound, one application's, or everything except Zoia.
+### Sharing
+
+- **A window, a screen or a camera**, and up to two screens at once per person, each with its
+  own quality and volume. Everyone in a channel can share at the same time, and each viewer
+  chooses what to watch.
+- **That application's audio, and only that** (Windows). With a whole screen you choose: no
+  sound, one application's, or everything except Zoia.
+- **Encoding on the graphics card** (Windows, beta), which leaves the processor to the game.
 - **Switch what you share** without stopping, so the picture never drops for viewers.
-- **Preview a camera first**, with device pickers and a level meter, before anything is
-  published.
-- **Channels with voice.** Everyone picks a channel to be in, and talks, shares and watches
-  there, with noise suppression, push-to-talk shortcuts, a soundboard and an entrance sound of
-  your own. Admins add, rename and remove channels, and drag people from one to another.
-- **Text chats**, beside the channels and independent of them: messages, photos, videos and
-  GIFs, formatting, replies and threads, emoji reactions, edits, @mentions with an alert, and
-  unread counts. **Direct messages** between two people, seen by them alone.
-- **Scheduled events** with RSVPs, announced in the app when they start.
-- **Addons.** The server's super admin installs bots from GitHub, such as a music player for
-  voice; each gets only the permissions it was granted. Write your own:
+- **Blur or replace what is behind you** on camera, and check it in a preview before anyone
+  sees it.
+
+### Talking
+
+- **Voice channels**, with noise suppression, push-to-talk, a volume for each person, a
+  soundboard and an entrance sound of your own. Admins add, rename and remove channels, and
+  drag people from one to another.
+- **Text chats**, beside the channels and independent of them: threads, replies, reactions,
+  @mentions, photos, videos, GIFs and emoji of your server's own.
+- **Direct messages** between two people. Nobody else can open them in Zoia, admins included.
+- **Events and a calendar**, with RSVPs, repeating events, birthdays and a reminder when
+  something starts.
+
+### Running it
+
+- **Accounts, approved by an admin.** Anyone can sign up with an email and password; an admin
+  lets them in, and can disable someone, reset a password or sign out one machine.
+- **Addons.** The super admin installs bots from GitHub, such as a music player for voice. Each
+  runs in its own container, with only the permissions it was granted. Write your own:
   [docs/addons](docs/addons/README.md).
-- **Accounts, approved by an admin.** Anyone can sign up with an email and password; an
-  admin lets them in. Admins can disable someone, reset a password or sign out one machine,
-  all from the app.
-- **No stale people.** An admin can disconnect someone from their channel with a
-  right-click, and anyone who sits in a channel for thirty minutes neither sharing nor watching
-  is disconnected from it on their own. Either way the chats stay open to them.
+- **No stale people.** Someone away from their computer for a while is moved to the away
+  channel, or disconnected if there is none. The chats stay open to them.
+- **English, Spanish and Portuguese.**
 
 ## How it works
 
@@ -74,7 +82,8 @@ Longer version, including what the hardware encoding path does: [docs/ARCHITECTU
 
 ## Install
 
-Zoia runs on **Windows x64** and **macOS 13+** (Apple Silicon and Intel). Neither build is
+Zoia runs on **Windows x64** and **macOS 13+** (Apple Silicon and Intel), and there is an
+[Android app](#known-limits) that does less. Neither desktop build is
 signed with a paid certificate — SmartScreen will warn on first run on Windows, and on a Mac
 the first open is right-click › **Open**.
 
@@ -91,11 +100,11 @@ one.
 
 ### Watching
 
-Everyone watches in the desktop app, including people who never share. The web address
-serves only a static page with a link to this repository; the browser viewer was retired
+People watch in the same app, including those who never share. The web address serves only a
+static page with a link to this repository; the browser viewer was retired
 ([ADR 0021](docs/adr/0021-retire-the-browser-viewer.md)).
 
-The desktop app is still required for broadcasting, because capturing a window or an
+The desktop app is required for sharing a screen, because capturing a window or an
 application's audio uses native APIs. On macOS a share carries the whole system's audio
 (except Zoia's own), and macOS asks for the Screen Recording permission the first time ([ADR 0025](docs/adr/0025-macos-client.md)).
 
@@ -128,45 +137,42 @@ admins, reading crash reports, upgrading — are in [docs/RUNBOOK.md](docs/RUNBO
 
 ## Hardware encoding (WHIP)
 
-By default the app encodes on the CPU, inside Chromium's WebRTC stack. That works
-everywhere, but Chromium has **no hardware video encoder on Windows** (measured, not
-assumed; see [ADR 0009](docs/adr/0009-hardware-encoding.md)). So a 4K share taxes the CPU
-while the GPU sits idle.
+Chromium, which the app is built on, has **no hardware video encoder on Windows** (measured,
+not assumed; see [ADR 0009](docs/adr/0009-hardware-encoding.md)). Left alone, a 4K share taxes
+the CPU while the GPU sits idle. So Zoia captures and encodes on the graphics card itself.
 
-> **Switched off for now.** Settings → Broadcast shows the option disabled while the GPU
-> path is made reliable on more machines. What follows describes it when enabled.
+It is on by default, and marked **Beta** in Settings → Broadcast, where you can turn it off.
+The share picker also lets you choose the graphics card or the processor for each screen. A
+machine with no hardware encoder uses the CPU.
 
-Enable **Hardware acceleration** in Settings → Broadcast and the app skips Chromium altogether.
-It encodes on the GPU, then ffmpeg publishes the stream over **WHIP**, the WebRTC-HTTP
-Ingestion Protocol. WHIP is plain WebRTC with a simple HTTP handshake, and LiveKit's SFU
-accepts it natively, so the stream goes straight into the room. Viewers notice no
-difference.
+| GPU | Encoder | How it reaches the room |
+|---|---|---|
+| NVIDIA | NVENC | The app's own connection ([ADR 0026](docs/adr/0026-nvenc-over-the-room-connection.md)) |
+| AMD | AMF | The same ([ADR 0030](docs/adr/0030-amf-over-the-room-connection.md)) |
+| Intel | Quick Sync (`h264_qsv`) | ffmpeg, over WHIP |
+
+On NVIDIA and AMD, a C++ addon captures and encodes, and the frames take the place of
+Chromium's own in the connection the app already has. Lost packets, keyframes for people who
+join late and the bitrate are then handled as in any WebRTC call.
+
+Intel cards, and AMD cards when AMF declines, go through ffmpeg. It publishes over **WHIP**,
+the WebRTC-HTTP Ingestion Protocol, which LiveKit's SFU accepts natively:
 
 ```
  broadcaster                                  your server
 ┌─────────────────────────┐  HTTPS (WHIP)   ┌───────────────────────────────┐
 │ window capture (WGC)    │ ──────────────► │ Caddy  sfu.<domain>/whip/v1   │
 │ GPU encoder             │                 │   └─► LiveKit SFU  :7880      │
-│   NVENC / AMF / QSV     │  UDP (media)    │                               │
-│ ffmpeg ──── WHIP ─────► │ ──────────────► │ LiveKit SFU  :7882 ─► room    │
+│ ffmpeg ──── WHIP ─────► │  UDP (media)    │                               │
+│                         │ ──────────────► │ LiveKit SFU  :7882 ─► room    │
 └─────────────────────────┘                 └───────────────────────────────┘
 ```
 
-**Same ports as the in-app path.** WHIP negotiates over the SFU's existing HTTPS host and
-sends media over the same UDP 7882 that every viewer already uses. There's no extra
-forward, no extra service, and no address to configure: the server works out the endpoint
-from `LIVEKIT_WS_URL` (`wss://sfu.example.com` → `https://sfu.example.com/whip/v1`).
+Either way there is no extra port, no extra service and no address to configure: the server
+works out the WHIP endpoint from `LIVEKIT_WS_URL` (`wss://sfu.example.com` →
+`https://sfu.example.com/whip/v1`).
 
-| GPU | Encoder | Path |
-|---|---|---|
-| NVIDIA | NVENC | Encoded inside the app. Frames never leave the GPU |
-| AMD | AMF (`h264_amf`) | Frame read back once, then encoded by ffmpeg on the GPU |
-| Intel | Quick Sync (`h264_qsv`) | Same as AMD |
-
-The picker shows which encoder and card it found. The option is off by default, and it
-disables itself on a machine with no hardware encoder.
-
-### How publishing is authorised
+### How publishing over WHIP is authorised
 
 1. The broadcaster claims their broadcast slot, the same as any share.
 2. The app asks `POST /api/whip`. The server replies **only to the participant who owns that slot**,
@@ -182,7 +188,7 @@ reports.
 
 ### When it fails
 
-A failed hardware broadcast documents itself:
+A failed broadcast over WHIP documents itself:
 
 - **On the server.** Every failure is reported with the reason, the exact (redacted)
   ffmpeg command, the GPU and encoder, and ffmpeg's own output:
@@ -211,17 +217,16 @@ Stated plainly, because finding these out later is worse:
   On macOS, sharing sends the whole system's audio instead (except Zoia's own), and there is
   no GPU/WHIP path or OTA update there. Linux is not supported. There is no browser client, for
   watching or for sharing.
-- **Hardware encoding is opt-in and newer than the rest.** It covers NVIDIA, AMD and
-  Intel GPUs, but only NVIDIA has been confirmed on real hardware. See
+- **Hardware encoding is newer than the rest**, and still marked Beta. See
   [above](#hardware-encoding-whip).
-- **A handful of friends, not a platform.** Each person shares one stream at a time (plus a
-  camera), and every viewer of it costs the server upload bandwidth. Channels start at a
-  limit of ten.
-- **One audio stream at a time for viewers.** Multiple videos can be visible together, but only
-  one stream is audible by default; each viewer can activate another stream and adjust volume.
+- **A handful of friends, not a platform.** Every viewer of every stream costs the server upload
+  bandwidth, and a second screen costs as much as the first. Channels start at a limit of ten.
+- **Two windows of one program share one sound** on Windows, so the second goes out silent, and
+  the app says so.
 - **Chat photos and videos share a 5 GB cap** on the server's disk. Past it the oldest are
   deleted first; their messages stay and say the file is gone. Messages themselves are kept.
-- **The Android app watches only.** It has no chat and cannot share.
+- **The Android app cannot share a screen.** It has voice, chat, events and the camera, and is an
+  `.apk` in the releases.
 - **Unsigned binaries.** Code signing costs money this project does not have.
 
 ## Documentation
